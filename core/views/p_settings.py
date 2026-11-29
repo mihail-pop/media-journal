@@ -528,6 +528,8 @@ def version_info_api(request):
 
 @require_GET
 def api_status_check(request):
+    from core.services.m_music import check_musicbrainz_status
+
     def check_tmdb():
         key = APIKey.objects.filter(name="tmdb").first()
         if not key or not key.key_1: 
@@ -595,20 +597,6 @@ def api_status_check(request):
         except Exception: 
             return "down"
 
-    def check_musicbrainz():
-        from core.services.m_music import mb_session
-        try:
-            # Uses the mb_session to inherit our exponential backoff retries and versioned User-Agent
-            r = mb_session.get("https://musicbrainz.org/ws/2/recording?query=test&limit=1&fmt=json", timeout=10)
-            
-            if r.status_code == 200: 
-                return "ok"
-            if r.status_code in [429, 503]: 
-                return "rate_limited"
-            return "ok" if r.status_code < 500 else "down"
-        except Exception: 
-            return "down"
-
     # Run checks concurrently to prevent the page from hanging on multiple timeouts
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
         futures = {
@@ -616,7 +604,7 @@ def api_status_check(request):
             "anilist": executor.submit(check_anilist),
             "igdb": executor.submit(check_igdb),
             "openlib": executor.submit(check_openlib),
-            "musicbrainz": executor.submit(check_musicbrainz),
+            "musicbrainz": executor.submit(check_musicbrainz_status),
         }
         
         statuses = {k: v.result() for k, v in futures.items()}

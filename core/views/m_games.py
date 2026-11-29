@@ -1,4 +1,5 @@
 from core.services.g_api_errors import ApiError, ApiClient, api_errors, require_api_data
+import json
 import re
 import time
 import datetime
@@ -14,7 +15,7 @@ from django.views.decorators.http import require_GET
 from core.models import APIKey, MediaItem
 from core.services.m_games import get_igdb_token
 from core.services.g_api import serialize_game_screenshot
-from core.services.g_utils import adult_content_allowed
+from core.services.g_utils import adult_content_allowed, normalize_search_text
 from core.services.g_details_sections import IGDB_FIELDS, initial_igdb_bundle
 
 IGDB_ACCESS_TOKEN = None
@@ -44,149 +45,77 @@ def igdb_search(request):
         "Accept": "application/json",
     }
 
-    def process_cover(item):
-        """Helper to resize IGDB cover images."""
-        if item.get("cover") and item["cover"].get("url"):
-            return "https:" + item["cover"]["url"].replace("t_thumb", "t_cover_big")
-        return None
+    ascii_query = unicodedata.normalize('NFKD', query).encode('ascii', 'ignore').decode('ascii').lower()
+    query_slug = '-'.join(re.sub(r'[^a-z0-9\s-]', '', ascii_query).split())
 
-    # 1. Generate Presumed Slug
-    # Normalize input to create a likely slug (e.g., "Pokémon Go" -> "pokemon-go")
-    # This is used to check if the search results missed the exact game.
-    query_norm = (
-        unicodedata.normalize("NFKD", query)
-        .encode("ASCII", "ignore")
-        .decode("utf-8")
-        .lower()
-    )
-    query_slug = re.sub(r"[^a-z0-9\s-]", "", query_norm).strip().replace(" ", "-")
+    def title_key(title):
+        return re.sub(r'[\W_]+', ' ', normalize_search_text(title)).strip()
 
-    # Exclude only IGDB's Erotic theme, retaining games with no theme metadata.
+    query_title = title_key(query)
     adult_condition = '' if adult_content_allowed() else '(themes = null | themes != (42))'
     adult_search_filter = f'where {adult_condition};' if adult_condition else ''
+    fields = 'id, name, cover.url, slug'
+    search_query = json.dumps(query, ensure_ascii=False)
 
-    # 2. Primary Search (Fast)
-    # Uses IGDB's text search index. Fast, but can occasionally bury exact matches.
-    clean_query = query.replace('"', '\\"')
-    data_search = f'''
-    search "{clean_query}";
-    fields id, name, cover.url, slug;
-    {adult_search_filter}
-    limit 30;
-    '''
+    def rank(game):
+        name = title_key(game.get('name'))
+        if (query_slug and game.get('slug') == query_slug) or (query_title and name == query_title):
+            return 0
+        aliases = game.get('alternative_names') or []
+        if query_title and any(title_key(alias.get('name')) == query_title for alias in aliases):
+            return 1
+        if query_title and name.startswith(query_title):
+            return 2
+        if query_title and query_title in name:
+            return 3
+        return 4
+
+    # Reuse the HTTP connection if a second query is needed.
+    with requests.Session() as session:
+        client = ApiClient('igdb', session)
+
+        def get_games(body):
+            response = client.post('https://api.igdb.com/v4/games', headers=headers,
+                                   data=body.encode('utf-8'), timeout=(10, 30))
+            games = response.json()
+            require_api_data(
+                isinstance(games, list) and all(isinstance(game, dict) and game.get('id') for game in games),
+                'igdb',
+            )
+            return games
+
+        matches = get_games(
+            f'search {search_query}; fields {fields}, alternative_names.name; {adult_search_filter} limit 30;'
+        )
+        ranked = [(rank(game), game) for game in matches]
+
+        # An expansion can match the prefix even when the base game is missing.
+        if len(query_slug) > 2 and not any(priority <= 1 for priority, _ in ranked):
+            condition = f'slug = "{query_slug}"'
+            if adult_condition:
+                condition += f' & {adult_condition}'
+            try:
+                direct_matches = get_games(f'fields {fields}; where {condition}; limit 1;')
+            except ApiError:
+                if not ranked:
+                    raise
+            else:
+                ranked.extend((0, game) for game in direct_matches)
 
     results = []
-    found_exact_slug = False
-
-    try:
-        response = ApiClient('igdb').post(
-            "https://api.igdb.com/v4/games", headers=headers, data=data_search
-        )
-        if response.status_code == 200:
-            matches = response.json()
-            require_api_data(isinstance(matches, list), 'igdb')
-            for item in matches:
-                if item.get("slug") == query_slug:
-                    found_exact_slug = True
-
-                results.append(
-                    {
-                        "id": str(item["id"]),
-                        "title": item.get("name", "Untitled"),
-                        "poster_path": process_cover(item),
-                        "slug": item.get("slug", ""),
-                    }
-                )
-    except ApiError:
-        raise
-    except Exception as e:
-        print(f"IGDB Search Error: {e}")
-        return JsonResponse({"error": "Failed to fetch from IGDB."}, status=500)
-
-    # 3. Fallback Search (Specific)
-    # If the exact slug wasn't found in the primary results, perform a direct lookup.
-    # This handles edge cases (like 'Pokémon Go') where the index prioritizes other titles.
-    if not found_exact_slug and len(query_slug) > 2:
-        data_slug_check = f'''
-        fields id, name, cover.url, slug;
-        where slug = "{query_slug}"{f" & {adult_condition}" if adult_condition else ""};
-        '''
-        try:
-            slug_response = ApiClient('igdb').post(
-                "https://api.igdb.com/v4/games", headers=headers, data=data_slug_check
-            )
-            if slug_response.status_code == 200:
-                slug_results = slug_response.json()
-                if slug_results:
-                    missing_game = slug_results[0]
-                    # Insert the missing exact match at the top of the list
-                    results.insert(
-                        0,
-                        {
-                            "id": str(missing_game["id"]),
-                            "title": missing_game.get("name", "Untitled"),
-                            "poster_path": process_cover(missing_game),
-                            "slug": missing_game.get("slug", ""),
-                        },
-                    )
-        except ApiError:
-            raise
-        except Exception:
-            pass
-
-    # 4. Rank Results
-    # Prioritize exact name matches and games starting with the query.
-    query_lower = query.lower()
-
-    def rank(item):
-        name = item["title"]
-        slug = item.get("slug", "")
-
-        # Priority 0: Exact slug match
-        if slug == query_slug:
-            return 0
-
-        try:
-            name_norm = (
-                unicodedata.normalize("NFKD", name)
-                .encode("ASCII", "ignore")
-                .decode("utf-8")
-                .lower()
-            )
-            q_norm = (
-                unicodedata.normalize("NFKD", query_lower)
-                .encode("ASCII", "ignore")
-                .decode("utf-8")
-            )
-        except Exception:
-            return 3
-
-        # Priority 0: Exact name match
-        if name_norm == q_norm:
-            return 0
-        # Priority 1: Starts with query
-        if name_norm.startswith(q_norm):
-            return 1
-        # Priority 2: Contains query
-        if q_norm in name_norm:
-            return 2
-
-        return 3
-
-    results.sort(key=rank)
-
-    # 5. Clean and Deduplicate
-    # Remove internal 'slug' field and ensure unique IDs
-    final_results = []
     seen_ids = set()
+    for _, game in sorted(ranked, key=lambda entry: entry[0]):
+        game_id = str(game['id'])
+        if game_id not in seen_ids:
+            cover = (game.get('cover') or {}).get('url')
+            if cover:
+                cover = cover.replace('t_thumb', 't_cover_big')
+                if cover.startswith('//'):
+                    cover = 'https:' + cover
+            results.append({'id': game_id, 'title': game.get('name', 'Untitled'), 'poster_path': cover})
+            seen_ids.add(game_id)
 
-    for r in results:
-        if r["id"] not in seen_ids:
-            # Create a new dict excluding 'slug'
-            final_results.append({k: v for k, v in r.items() if k != "slug"})
-            seen_ids.add(r["id"])
-
-    return JsonResponse({"results": final_results[:30]})
+    return JsonResponse({'results': results[:30]})
 
 
 @ensure_csrf_cookie

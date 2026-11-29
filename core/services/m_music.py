@@ -4,11 +4,13 @@ import time
 import threading
 import logging
 import datetime
+from random import uniform
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from django.http import JsonResponse
+from django.utils.http import parse_http_date_safe
 
 from core.models import MediaItem
 from core.services.g_utils import apply_initial_item_status, download_image
@@ -61,7 +63,7 @@ def wait_for_rate_limit():
 
 
 def fetch_musicbrainz_once(url, *, params):
-    """Make one paced request and let the browser schedule any retry."""
+    """Make one paced request and leave any retries to the caller."""
     wait_for_rate_limit()
     try:
         return ApiClient('musicbrainz').get(
@@ -72,6 +74,33 @@ def fetch_musicbrainz_once(url, *, params):
         if upstream is not None and upstream.status_code in (429, 503):
             raise MusicBrainzBusy(upstream) from error
         raise
+
+
+def check_musicbrainz_status():
+    """Allow two short, paced retries before reporting MusicBrainz as throttled."""
+    for attempt in range(3):
+        try:
+            fetch_musicbrainz_once(
+                'https://musicbrainz.org/ws/2/recording',
+                params={'query': 'test', 'limit': 1, 'fmt': 'json'},
+            )
+            return 'ok'
+        except MusicBrainzBusy as error:
+            if attempt == 2:
+                return 'rate_limited'
+            try:
+                retry_after = float(error.retry_after)
+            except ValueError:
+                retry_at = parse_http_date_safe(error.retry_after)
+                retry_after = retry_at - time.time() if retry_at is not None else 0
+            delay = max(1.5 * 2 ** attempt, retry_after)
+            if delay > 8:
+                return 'rate_limited'
+            time.sleep(delay + uniform(0, 0.6))
+        except ApiError as error:
+            upstream = getattr(error.__cause__, 'response', None)
+            # Other 4xx responses still show that the provider is reachable.
+            return 'ok' if upstream is not None and 400 <= upstream.status_code < 500 else 'down'
 
 
 def fetch_musicbrainz_recording(recording_id, *, http=None):
