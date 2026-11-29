@@ -9,7 +9,7 @@ from core.services.g_api_errors import ApiError
 import requests
 from django.apps import apps
 from django.db import transaction
-from django.http import FileResponse, JsonResponse, HttpResponseBadRequest
+from django.http import FileResponse, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
@@ -357,27 +357,6 @@ def update_nav_items(request):
         return JsonResponse({"success": False, "error": str(e)}, status=400)
 
 
-class AutoDeleteFile:
-    """A cross-platform wrapper that deletes the file from disk the moment the browser finishes downloading."""
-    def __init__(self, path):
-        self._path = path
-        self._file = open(path, 'rb')
-
-    def __getattr__(self, item):
-        # Pass normal file operations (read, seek, size) to the actual file
-        return getattr(self._file, item)
-
-    def close(self):
-        # 1. Close the file to release OS locks (crucial for Windows)
-        self._file.close()
-        
-        # 2. Instantly delete the file if it hasn't been deleted already
-        if os.path.exists(self._path):
-            try:
-                os.remove(self._path)
-            except Exception:
-                pass
-
 @ensure_csrf_cookie
 @require_GET
 def create_backup(request):
@@ -429,6 +408,8 @@ def backup_status(request, task_id):
             "error": task.error,
             "api_error": getattr(task, 'api_error', None),
             "failed_count": getattr(task, 'failed_count', 0),
+            "download_retry_seconds": getattr(task, 'download_retry_seconds', 0),
+            "restore_warnings": getattr(task, 'restore_warnings', None),
         }
     )
 
@@ -441,17 +422,21 @@ def backup_cancel(request, task_id):
     return JsonResponse({"success": True})
 
 
+@never_cache
 @require_GET
 def backup_download(request, task_id):
     task = BACKUP_TASKS.get(task_id)
     if not task or task.status != "completed" or not task.result_path:
         return HttpResponseBadRequest("Backup not ready or not found")
 
-    # Use our new AutoDelete wrapper instead of the standard open()
-    wrapped_file = AutoDeleteFile(task.result_path)
-
+    if not task.download_retry_seconds:
+        return HttpResponse('This backup has expired. Create a new one to download it.', status=410)
+    try:
+        archive = open(task.result_path, 'rb')
+    except FileNotFoundError:
+        return HttpResponse('This backup is no longer available. Create a new one to download it.', status=410)
     return FileResponse(
-        wrapped_file,
+        archive,
         as_attachment=True,
         filename=f"media_journal_backup_{datetime.datetime.now().strftime('%Y%m%d')}.zip",
     )

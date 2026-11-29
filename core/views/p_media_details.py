@@ -12,7 +12,7 @@ from django.db.models import F, Max
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
-from core.models import MediaItem, Screenshot
+from core.models import MediaItem, MusicVideo, Screenshot
 from core.services.g_api import serialize_game_screenshot
 from core.services.g_utils import download_image
 from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
@@ -207,6 +207,12 @@ def upload_game_screenshots(request):
                          'screenshots': screenshots, 'total': total, 'has_more': total > len(screenshots)})
 
 
+def _lock_music_video_order(item_id):
+    # SQLite requires a write before reading the order that will be changed.
+    if not MediaItem.objects.filter(pk=item_id).update(last_updated=F('last_updated')):
+        raise MediaItem.DoesNotExist
+
+
 @require_POST
 def add_music_video(request):
     try:
@@ -226,16 +232,11 @@ def add_music_video(request):
             video_id = url.split("youtu.be/")[1].split("?")[0]
             url = f"https://www.youtube.com/watch?v={video_id}"
         
-        item = MediaItem.objects.get(provider_ids__musicbrainz=str(source_id), media_type="music")
-
-        from django.db.models import Max
-        from core.models import MusicVideo
-
-        # Find next position based on existing DB objects
-        max_position = item.music_videos.aggregate(Max('position'))['position__max'] or 0
-        new_position = max_position + 1
-
-        MusicVideo.objects.create(item=item, url=url, position=new_position)
+        item = MediaItem.objects.only('pk').get(provider_ids__musicbrainz=str(source_id), media_type='music')
+        with transaction.atomic():
+            _lock_music_video_order(item.pk)
+            max_position = item.music_videos.aggregate(last=Max('position'))['last'] or 0
+            MusicVideo.objects.create(item=item, url=url, position=max_position + 1)
 
         return JsonResponse({"success": True})
     except MediaItem.DoesNotExist:
@@ -257,8 +258,8 @@ def delete_music_video(request):
 
         item = MediaItem.objects.get(provider_ids__musicbrainz=str(source_id), media_type="music")
 
-        from core.models import MusicVideo
         with transaction.atomic():
+            _lock_music_video_order(item.pk)
             selected = MusicVideo.objects.filter(item=item)
             selected = selected.filter(pk=video_id) if video_id is not None else selected.filter(position=position)
             deleted, _ = selected.delete()
@@ -285,21 +286,22 @@ def reorder_music_videos(request):
         by_id = 'video_ids' in data
         new_order = data.get('video_ids' if by_id else 'order')
 
-        item = MediaItem.objects.only('id').get(provider_ids__musicbrainz=str(source_id), media_type='music')
-        
-        from core.models import MusicVideo
-        videos = list(item.music_videos.only('id', 'position').order_by('position', 'pk'))
         if not isinstance(new_order, list) or any(type(value) is not int for value in new_order):
             return JsonResponse({'success': False, 'error': 'Invalid video order.'}, status=400)
-        lookup = {video.pk if by_id else video.position: video for video in videos}
-        if len(new_order) != len(videos) or len(lookup) != len(videos) or set(new_order) != set(lookup):
-            return JsonResponse({'success': False, 'error': 'The videos changed. Reload the page before reordering.'}, status=400)
-        for new_position, key in enumerate(new_order, 1):
-            lookup[key].position = new_position
+        item = MediaItem.objects.only('pk').get(provider_ids__musicbrainz=str(source_id), media_type='music')
         with transaction.atomic():
+            _lock_music_video_order(item.pk)
+            videos = list(item.music_videos.only('id', 'position').order_by('position', 'pk'))
+            lookup = {video.pk if by_id else video.position: video for video in videos}
+            if len(new_order) != len(videos) or len(lookup) != len(videos) or set(new_order) != set(lookup):
+                return JsonResponse({'success': False, 'error': 'The videos changed. Reload the page before reordering.'}, status=400)
+            for new_position, key in enumerate(new_order, 1):
+                lookup[key].position = new_position
             MusicVideo.objects.bulk_update(videos, ['position'])
 
         return JsonResponse({"success": True})
+    except MediaItem.DoesNotExist:
+        return JsonResponse({'success': False, 'error': 'Item not found.'}, status=404)
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 

@@ -535,6 +535,9 @@ def _save_prepared_row(job_id, record, http, files):
                              'provider_ids': {**ids, SOURCES[row['media_type']]: match['id']}}}
         for field in ('release_date', 'overview', 'genres', 'creators', 'cover_url', 'banner_url'):
             if field in row:
+                if field in ('cover_url', 'banner_url') and row[field].startswith(settings.MEDIA_URL):
+                    if not any(path.is_file() for path in media_paths(row[field])):
+                        continue
                 prepared['item'][field] = row[field]
     else:
         prepared = prepare_item(http, row['media_type'], match)
@@ -637,6 +640,9 @@ def _export(job_id):
                 if index % 20 == 1:
                     check_pause(job_id)
                 values = {field: getattr(item, field, '') for field in EXPORT_FIELDS if not field.startswith('_mj_')}
+                for field in ('cover_url', 'banner_url'):
+                    if not (values[field] or '').startswith(('https://', 'http://')):
+                        values[field] = ''
                 values['provider_ids'] = _json(item.provider_ids)
                 values['release_year'] = (item.release_date or '')[:4]
                 for field in ('genres', 'creators'):

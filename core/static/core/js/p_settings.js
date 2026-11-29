@@ -772,6 +772,8 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 
 // ----- Backup Import/Export -----
+let backupRetryTimeout;
+
 function showProgressModal(title) {
   let modal = document.getElementById('backup-progress-modal');
   if (!modal) {
@@ -802,6 +804,9 @@ function showProgressModal(title) {
   const cancelBtn = document.getElementById('backup-cancel-btn');
   const progressBar = document.getElementById('backup-progress-bar');
   const statusText = document.getElementById('backup-status-text');
+  cancelBtn.textContent = 'Cancel';
+  statusText.style.whiteSpace = '';
+  statusText.style.overflowWrap = '';
   let pollInterval = null;
   let currentTaskId = null;
   let uploadCancel = null;
@@ -892,11 +897,36 @@ function showProgressModal(title) {
               clearInterval(elapsedTimer);
               statusText.textContent = "Completed!";
               progressBar.style.width = '100%';
+
+              const warnings = data.restore_warnings;
+              if (warnings?.missing_images || warnings?.file_shortfall) {
+                const missing = warnings.missing_images;
+                const examples = warnings.missing_examples || [];
+                const count = missing || warnings.file_shortfall;
+                const affected = missing ? 'image' : 'file';
+                const lines = [`Backup restored with ${count} missing ${affected}${count === 1 ? '' : 's'}.`];
+                if (examples.length) lines.push('', ...examples);
+                if (missing > examples.length) lines.push(`And ${missing - examples.length} more.`);
+                statusText.style.whiteSpace = 'pre-line';
+                statusText.style.overflowWrap = 'anywhere';
+                statusText.textContent = lines.join('\n');
+                cancelBtn.textContent = 'Close';
+                cancelBtn.onclick = () => window.location.reload();
+                return;
+              }
               
               setTimeout(() => {
                 closeModal();
                 if (isDownload) {
-                  window.location.href = `/backup/download/${taskId}/`;
+                  const url = `/backup/download/${taskId}/`;
+                  const retryLink = document.getElementById('backup-retry-link');
+                  if (retryLink && data.download_retry_seconds > 0) {
+                    retryLink.href = url;
+                    retryLink.hidden = false;
+                    clearTimeout(backupRetryTimeout);
+                    backupRetryTimeout = setTimeout(() => { retryLink.hidden = true; }, data.download_retry_seconds * 1000);
+                  }
+                  window.location.href = url;
                 } else {
                   showNotification(successMsg);
                   setTimeout(() => window.location.reload(), 1000);

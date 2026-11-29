@@ -1942,6 +1942,7 @@ updateSortButtons();
               } else if (mediaType === "tvshows") {
                 if (status === "Ended") dot.style.backgroundColor = "green";
                 else if (status === "Returning with upcoming episode") dot.style.backgroundColor = "orange";
+                else if (status === "Returning Series") dot.style.backgroundColor = "gray";
                 else if (status === "In Production") dot.style.backgroundColor = "red";
                 else dot.style.backgroundColor = "red";
               } else if (mediaType === "anime" || mediaType === "manga") {

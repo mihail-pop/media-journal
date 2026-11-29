@@ -55,8 +55,8 @@ def _check_tmdb_statuses(media_type):
             continue
         require_api_data(isinstance(data, dict), 'tmdb')
         status = data.get('status') or 'Unknown'
-        if media_type == 'tv' and status == 'Returning Series':
-            status = 'Returning with upcoming episode' if data.get('next_episode_to_air') else 'Ended'
+        if media_type == 'tv' and status == 'Returning Series' and data.get('next_episode_to_air'):
+            status = 'Returning with upcoming episode'
         statuses[identity] = status
     return JsonResponse(statuses)
 

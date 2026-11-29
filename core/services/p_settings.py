@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 # Global dictionary to store backup tasks (in-memory for simplicity)
 BACKUP_TASKS = {}
+BACKUP_RETENTION_SECONDS = 3600
 
 
 class BackupTask(threading.Thread):
@@ -36,10 +37,12 @@ class BackupTask(threading.Thread):
         self.message = "Initializing..."
         self.details = ""
         self.result_path = None
+        self.restore_warnings = None
         self.error = None
         self._cancel_event = threading.Event()
         self.daemon = True
         self.created_at = time.time()
+        self.completed_at = None
         self.start_processing_time = None
         self._progress_phase = None
         self._phase_started_at = None
@@ -49,6 +52,12 @@ class BackupTask(threading.Thread):
         if self.status in ("pending", "running"):
             self._cancel_event.set()
             self.message = "Cancelling..."
+
+    @property
+    def download_retry_seconds(self):
+        if self.status != 'completed' or not self.result_path or self.completed_at is None:
+            return 0
+        return max(0, int(self.completed_at + BACKUP_RETENTION_SECONDS - time.time()))
 
     def run(self):
         self.status = "running"
@@ -66,6 +75,7 @@ class BackupTask(threading.Thread):
                 self.do_import()
             else:
                 raise ValueError("Unknown backup operation.")
+            self.completed_at = time.time()
             self.status = "completed"
             self.progress = 100
             self.message = "Done!"
@@ -114,7 +124,7 @@ class BackupTask(threading.Thread):
     def do_import(self):
         if not self.upload_path or not os.path.exists(self.upload_path):
             raise ValueError("Upload file not found")
-        restore_archive(self)
+        self.restore_warnings = restore_archive(self)
 
 
 
@@ -125,7 +135,8 @@ def cleanup_old_tasks():
     # 1. Clean up in-memory tasks
     to_remove =[]
     for tid, task in list(BACKUP_TASKS.items()):
-        if task.status not in ("pending", "running") and now - task.created_at > 3600:
+        finished_at = getattr(task, 'completed_at', None) or task.created_at
+        if task.status not in ("pending", "running") and now - finished_at > BACKUP_RETENTION_SECONDS:
             to_remove.append(tid)
             # Clean up files
             if task.result_path and os.path.exists(task.result_path):
@@ -140,11 +151,11 @@ def cleanup_old_tasks():
                     pass
 
     for tid in to_remove:
-        del BACKUP_TASKS[tid]
+        BACKUP_TASKS.pop(tid, None)
 
     active_paths = {
         os.path.normcase(os.path.abspath(path))
-        for task in list(BACKUP_TASKS.values()) if task.status in ("pending", "running")
+        for task in list(BACKUP_TASKS.values())
         for path in (task.upload_path, task.result_path) if path
     }
 
@@ -163,7 +174,7 @@ def cleanup_old_tasks():
                 continue
             try:
                 # If file exists and modification time is older than 1 hour
-                if os.path.isfile(filepath) and (now - os.path.getmtime(filepath)) > 3600:
+                if os.path.isfile(filepath) and (now - os.path.getmtime(filepath)) > BACKUP_RETENTION_SECONDS:
                     os.remove(filepath)
             except Exception as e:
                 logger.warning(f"Could not remove orphaned temp file {filepath}: {e}")
