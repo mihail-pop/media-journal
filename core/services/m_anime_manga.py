@@ -1,14 +1,17 @@
 from core.services.g_api_errors import ApiError, ApiClient, require_api_data
 import time
 from datetime import datetime, date
+from html import unescape
 
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.html import strip_tags
 
 from core.models import MediaItem
 from core.services.g_background_updates import PROVIDER_PAUSE_ERRORS, update_background_metadata
 from core.services.g_runtimes import positive_runtime
-from core.services.g_utils import apply_initial_item_status, download_image
+from core.services.g_item_save import save_provider_item
+from core.services.g_utils import download_image
 from core.services.g_relations import pack_relations
 
 
@@ -102,8 +105,7 @@ def save_anilist_item(media_type, anilist_id=None, mal_id=None, *, http=None, pr
         )
         if prepare_only:
             return {"item": item_data}
-        apply_initial_item_status(item_data, initial_status)
-        MediaItem.objects.create(**item_data)
+        save_provider_item(item_data, initial_status)
 
         return JsonResponse({"message": "Saved to your list."})
 
@@ -564,7 +566,7 @@ def get_anilist_discover(
                     "poster_path": poster,
                     "backdrop_path": media.get("bannerImage"),
                     "media_type": media_type,
-                    "overview": media.get("description", ""),
+                    "overview": unescape(strip_tags((media.get("description") or "").replace("<br>", " "))),
                     "score": score,
                     "release_date": release_date,
                     "genres": media.get("genres", []),

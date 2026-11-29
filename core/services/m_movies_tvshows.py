@@ -9,7 +9,9 @@ from datetime import datetime
 from core.models import APIKey, MediaItem
 from core.services.g_background_updates import PROVIDER_PAUSE_ERRORS, update_background_metadata
 from core.services.g_runtimes import tmdb_episode_runtime, tmdb_season_runtime
-from core.services.g_utils import apply_initial_item_status, download_image
+from core.services.g_item_save import save_provider_item
+from core.services.g_media_files import MediaFileBatch, media_field_requested, media_paths
+from core.services.g_utils import download_image
 
 TMDB_MOVIE_GENRES = {
     28: "Action",
@@ -83,10 +85,10 @@ def save_tmdb_item(media_type, tmdb_id, *, http=None, prepare_only=False, initia
     try:
         api_key = APIKey.objects.get(name="tmdb").key_1
         url = f"https://api.themoviedb.org/3/{media_type}/{tmdb_id}"
-        if media_type == "tv":
-            params = {"api_key": api_key, "append_to_response": "aggregate_credits"}
-        else:
-            params = {"api_key": api_key, "append_to_response": "credits"}
+        credits_key = 'aggregate_credits' if media_type == 'tv' else 'credits'
+        params = {'api_key': api_key}
+        if media_field_requested('cast'):
+            params['append_to_response'] = credits_key
         response = (ApiClient('tmdb', http)).get(url, params=params)
 
         if response.status_code != 200:
@@ -94,9 +96,9 @@ def save_tmdb_item(media_type, tmdb_id, *, http=None, prepare_only=False, initia
 
         data = response.json()
         require_api_data(isinstance(data, dict) and data.get('id') and (data.get('title') or data.get('name')), 'tmdb')
-        credits_key = 'aggregate_credits' if media_type == 'tv' else 'credits'
-        require_api_data(isinstance(data.get(credits_key), dict) and isinstance(data[credits_key].get('cast'), list), 'tmdb')
-        if media_type == 'tv':
+        if media_field_requested('cast'):
+            require_api_data(isinstance(data.get(credits_key), dict) and isinstance(data[credits_key].get('cast'), list), 'tmdb')
+        if media_type == 'tv' and media_field_requested('seasons'):
             require_api_data(isinstance(data.get('seasons'), list), 'tmdb')
 
         # Poster and banner
@@ -224,14 +226,15 @@ def save_tmdb_item(media_type, tmdb_id, *, http=None, prepare_only=False, initia
             title=data.get("title") or data.get("name"),
             media_type=media_type,
             source="tmdb",
-            provider_ids={"tmdb": str(tmdb_id)},
+            provider_ids={"tmdb": str(data['id'])},
             cover_url=local_poster,
             banner_url=local_banner,
             overview=data.get("overview", ""),
             release_date=data.get("release_date") or data.get("first_air_date") or "",
             cast=cast_data,
             seasons=seasons,
-            **({'related_titles': movie_collection_relations(data, http=http, cache_bust=cache_bust)} if media_type == 'movie' else {}),
+            **({'related_titles': movie_collection_relations(data, http=http, cache_bust=cache_bust)}
+               if media_type == 'movie' and media_field_requested('related_titles') else {}),
             total_main=total_episodes if media_type == "tv" else data.get("runtime"),
             total_secondary=total_seasons if media_type == "tv" else None,
             episode_runtime=tmdb_episode_runtime(data) if media_type == 'tv' else None,
@@ -240,8 +243,7 @@ def save_tmdb_item(media_type, tmdb_id, *, http=None, prepare_only=False, initia
         )
         if prepare_only:
             return {"item": item_data}
-        apply_initial_item_status(item_data, initial_status)
-        MediaItem.objects.create(**item_data)
+        save_provider_item(item_data, initial_status)
 
         return JsonResponse({"message": "Added to your list."})
 
@@ -257,7 +259,10 @@ def save_tmdb_season(tmdb_id, season_number, *, http=None, prepare_only=False, i
 
         # Get season details
         season_url = f"https://api.themoviedb.org/3/tv/{tmdb_id}/season/{season_number}"
-        season_params = {"api_key": api_key, "append_to_response": "aggregate_credits"}
+        metadata_requested = media_field_requested('cast')
+        season_params = {'api_key': api_key}
+        if metadata_requested:
+            season_params['append_to_response'] = 'aggregate_credits'
         season_response = (ApiClient('tmdb', http)).get(season_url, params=season_params)
 
         if season_response.status_code == 429:
@@ -265,17 +270,19 @@ def save_tmdb_season(tmdb_id, season_number, *, http=None, prepare_only=False, i
         elif season_response.status_code != 200:
             return JsonResponse({"error": "Failed to fetch season details."})
         season_data = season_response.json()
-        require_api_data(isinstance(season_data, dict) and season_data.get('id') and
-                         isinstance(season_data.get('episodes'), list), 'tmdb')
-        require_api_data(isinstance(season_data.get('aggregate_credits'), dict) and
-                         isinstance(season_data['aggregate_credits'].get('cast'), list), 'tmdb')
+        require_api_data(isinstance(season_data, dict) and season_data.get('id'), 'tmdb')
+        if metadata_requested:
+            require_api_data(isinstance(season_data.get('episodes'), list) and
+                             isinstance(season_data.get('aggregate_credits'), dict) and
+                             isinstance(season_data['aggregate_credits'].get('cast'), list), 'tmdb')
 
         # Get main show details
         show_url = f"https://api.themoviedb.org/3/tv/{tmdb_id}"
         show_params = {"api_key": api_key}
-        show_response = (ApiClient('tmdb', http)).get(show_url, params=show_params)
-        show_data = show_response.json() if show_response.status_code == 200 else {}
-        require_api_data(isinstance(show_data, dict) and show_data.get('id') and show_data.get('name'), 'tmdb')
+        show_data = {}
+        if metadata_requested or media_field_requested('banner_url'):
+            show_data = (ApiClient('tmdb', http)).get(show_url, params=show_params).json()
+            require_api_data(isinstance(show_data, dict) and show_data.get('id') and show_data.get('name'), 'tmdb')
 
         # Download images
         poster_url = (
@@ -391,8 +398,7 @@ def save_tmdb_season(tmdb_id, season_number, *, http=None, prepare_only=False, i
 
         if prepare_only:
             return {"item": item_data}
-        apply_initial_item_status(item_data, initial_status)
-        MediaItem.objects.create(**item_data)
+        save_provider_item(item_data, initial_status)
 
         return JsonResponse({"message": "Season added to your list."})
 

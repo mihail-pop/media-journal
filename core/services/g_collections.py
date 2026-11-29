@@ -1,5 +1,8 @@
 from django.db import transaction
+from django.db.models import Max
 from django.urls import reverse
+
+from core.models import Collection, CollectionItem
 
 
 def collection_targets(data):
@@ -77,6 +80,27 @@ def collection_ids(data, key):
             raise ValueError('Invalid item selection.')
         ids.append(int(value))
     return list(dict.fromkeys(ids))
+
+
+def set_media_collections(item, requested):
+    """Keep existing positions and append new memberships in each collection."""
+    memberships = CollectionItem.objects.filter(item=item)
+    current = set(memberships.values_list('collection_id', flat=True))
+    added = set(requested) - current
+    if added and Collection.objects.filter(pk__in=added).count() != len(added):
+        raise ValueError('A selected collection no longer exists. Reopen the modal and try again.')
+    removed = current - set(requested)
+    if removed:
+        memberships.filter(collection_id__in=removed).delete()
+    if added:
+        last_positions = dict(
+            CollectionItem.objects.filter(collection_id__in=added).order_by()
+            .values('collection_id').annotate(last=Max('position')).values_list('collection_id', 'last')
+        )
+        CollectionItem.objects.bulk_create([
+            CollectionItem(collection_id=pk, item=item, position=last_positions.get(pk, 0) + 1)
+            for pk in added
+        ])
 
 
 def save_collection_order(queryset, order, key='pk'):

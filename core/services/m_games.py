@@ -1,4 +1,3 @@
-from django.db import transaction
 from core.services.g_api_errors import ApiError, ApiClient, require_api_data
 import time
 import json
@@ -9,8 +8,9 @@ from datetime import datetime
 import requests
 from django.http import JsonResponse
 
-from core.models import APIKey, MediaItem
-from core.services.g_utils import apply_initial_item_status, download_image, normalize_search_text
+from core.models import APIKey
+from core.services.g_item_save import save_provider_item
+from core.services.g_utils import download_image, normalize_search_text
 from core.services.g_relations import pack_relations
 
 IGDB_ACCESS_TOKEN = None
@@ -106,6 +106,7 @@ def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='pl
 
     # 3. Save screenshots
     local_screenshots = []
+    seen_screenshots = {banner_url} if used_screenshot_for_banner else set()
 
     # If screenshot was used as banner → skip the first screenshot
     start_index = 1 if used_screenshot_for_banner else 0
@@ -113,6 +114,9 @@ def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='pl
     for i, ss in enumerate(screenshots[start_index:], start=start_index):
         if ss and "url" in ss:
             url = "https:" + ss["url"].replace("t_thumb", "t_1080p")
+            if url in seen_screenshots:
+                continue
+            seen_screenshots.add(url)
             local_path = download_image(
                 url, f"screenshots/igdb_{igdb_id}_{i}_{cache_bust}.jpg"
             )
@@ -145,7 +149,7 @@ def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='pl
         title=title,
         media_type="game",
         source="igdb",
-        provider_ids={"igdb": str(igdb_id)},
+        provider_ids={"igdb": str(game['id'])},
         cover_url=local_poster,
         banner_url=local_banner,
         overview=overview,
@@ -158,20 +162,7 @@ def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='pl
     )
     if prepare_only:
         return {"item": item_data, "screenshots": local_screenshots}
-    apply_initial_item_status(item_data, initial_status)
-    with transaction.atomic():
-        item = MediaItem.objects.create(**item_data)
-
-        from core.models import Screenshot
-        Screenshot.objects.bulk_create([
-            Screenshot(
-                item=item,
-                url=s["url"],
-                is_full_url=s.get("is_full_url", False),
-                position=i+1
-            )
-            for i, s in enumerate(local_screenshots)
-        ])
+    save_provider_item(item_data, initial_status, screenshots=local_screenshots)
 
     return JsonResponse({"success": True, "message": "Game added to list"})
 

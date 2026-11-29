@@ -1,128 +1,70 @@
 from core.services.g_api_errors import api_errors, provider_for_request
 import os
 import json
-import time
 import re
 from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
-from django.db import transaction
-from django.core.files.storage import default_storage
+from django.db import DatabaseError, transaction
+from django.db.models import F, Max
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from core.models import MediaItem, Screenshot
 from core.services.g_api import serialize_game_screenshot
-from core.services.g_utils import download_image, get_sharded_path
+from core.services.g_utils import download_image
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
 from core.services.g_details_sections import fetch_sections
 
 
 @ensure_csrf_cookie
 @require_POST
 def upload_banner(request):
-    uploaded_file = request.FILES.get("banner")
-    source = request.POST.get("source")
-    source_id = request.POST.get("id")
-    media_type = request.POST.get("media_type", "")
-
-    if not uploaded_file or not source or not source_id:
-        return JsonResponse({"error": "Missing required data."}, status=400)
-
-    ext = os.path.splitext(uploaded_file.name)[1].lower()
-    if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-        return JsonResponse({"error": "Unsupported file type."}, status=400)
-
-    # Get MediaItem
-    try:
-        lookup_key = f"provider_ids__{source}"
-        if media_type and source in ["tmdb", "mal", "anilist"]:
-            item = MediaItem.objects.get(**{lookup_key: str(source_id)}, media_type=media_type)
-        else:
-            item = MediaItem.objects.get(**{lookup_key: str(source_id)})
-        
-        if item.banner_url:
-            old_file_path = os.path.join(settings.MEDIA_ROOT, item.banner_url.replace("/media/", ""))
-            if os.path.exists(old_file_path):
-                os.remove(old_file_path)
-    except MediaItem.DoesNotExist:
-        return JsonResponse({"error": "Item not found."}, status=404)
-
-    timestamp = int(time.time() * 1000)
-    if media_type and source in ["tmdb", "mal", "anilist"]:
-        base_name = f"{source}_{media_type}_{source_id}_{timestamp}"
-    else:
-        base_name = f"{source}_{source_id}_{timestamp}"
-        
-    flat_relative_path = f"banners/{base_name}{ext}"
-    sharded_relative_path = get_sharded_path(flat_relative_path)
-    new_path = os.path.join(settings.MEDIA_ROOT, sharded_relative_path)
-    
-    os.makedirs(os.path.dirname(new_path), exist_ok=True)
-
-    with open(new_path, "wb+") as destination:
-        for chunk in uploaded_file.chunks():
-            destination.write(chunk)
-
-    relative_url = f"{settings.MEDIA_URL}{sharded_relative_path}"
-    item.banner_url = relative_url
-    item.save(update_fields=["banner_url"])
-
-    return JsonResponse({"success": True, "url": relative_url})
+    return _upload_item_image(request, 'banner', 'banners')
 
 
 @ensure_csrf_cookie
 @require_POST
 def upload_cover(request):
-    uploaded_file = request.FILES.get("cover")
-    source = request.POST.get("source")
-    source_id = request.POST.get("id")
-    media_type = request.POST.get("media_type", "")
+    return _upload_item_image(request, 'cover', 'posters')
 
-    if not uploaded_file or not source or not source_id:
-        return JsonResponse({"error": "Missing required data."}, status=400)
 
-    ext = os.path.splitext(uploaded_file.name)[1].lower()
-    if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-        return JsonResponse({"error": "Unsupported file type."}, status=400)
+def _upload_item_image(request, kind, folder):
+    upload = request.FILES.get(kind)
+    source = request.POST.get('source')
+    source_id = request.POST.get('id')
+    media_type = request.POST.get('media_type')
+    if not upload or source not in ('tmdb', 'anilist', 'mal', 'igdb', 'openlib', 'musicbrainz') or not source_id:
+        return JsonResponse({'error': 'Missing or invalid item information.'}, status=400)
 
-    # Get MediaItem
+    extension = os.path.splitext(upload.name)[1].lower()
+    if extension not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
+        return JsonResponse({'error': 'Unsupported file type.'}, status=400)
+
+    lookup = {f'provider_ids__{source}': str(source_id)}
+    if media_type and source in ('tmdb', 'mal', 'anilist'):
+        lookup['media_type'] = media_type
+    field = f'{kind}_url'
     try:
-        lookup_key = f"provider_ids__{source}"
-        if media_type and source in ["tmdb", "mal", "anilist"]:
-            item = MediaItem.objects.get(**{lookup_key: str(source_id)}, media_type=media_type)
-        else:
-            item = MediaItem.objects.get(**{lookup_key: str(source_id)})
-        
-        if item.cover_url:
-            old_file_path = os.path.join(settings.MEDIA_ROOT, item.cover_url.replace("/media/", ""))
-            if os.path.exists(old_file_path):
-                os.remove(old_file_path)
+        item_id = MediaItem.objects.values_list('pk', flat=True).get(**lookup)
+        with MediaFileBatch() as files:
+            url = files.save_upload(f'{folder}/item_{item_id}{extension}', upload)
+            with transaction.atomic():
+                item = MediaItem.objects.select_for_update().get(pk=item_id)
+                previous = media_paths(getattr(item, field))
+                setattr(item, field, url)
+                item.save(update_fields=[field])
+                files.keep_on_commit(media_paths(url))
+                transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
     except MediaItem.DoesNotExist:
-        return JsonResponse({"error": "Item not found."}, status=404)
-
-    timestamp = int(time.time() * 1000)
-    if media_type and source in ["tmdb", "mal", "anilist"]:
-        base_name = f"{source}_{media_type}_{source_id}_{timestamp}"
-    else:
-        base_name = f"{source}_{source_id}_{timestamp}"
-        
-    flat_relative_path = f"posters/{base_name}{ext}"
-    sharded_relative_path = get_sharded_path(flat_relative_path)
-    new_path = os.path.join(settings.MEDIA_ROOT, sharded_relative_path)
-    
-    os.makedirs(os.path.dirname(new_path), exist_ok=True)
-
-    with open(new_path, "wb+") as destination:
-        for chunk in uploaded_file.chunks():
-            destination.write(chunk)
-
-    relative_url = f"{settings.MEDIA_URL}{sharded_relative_path}"
-    item.cover_url = relative_url
-    item.save(update_fields=["cover_url"])
-
-    return JsonResponse({"success": True, "url": relative_url})
+        return JsonResponse({'error': 'Item not found.'}, status=404)
+    except MediaItem.MultipleObjectsReturned:
+        return JsonResponse({'error': 'More than one item matches this provider ID.'}, status=409)
+    except (OSError, DatabaseError):
+        return JsonResponse({'error': f'Could not save the new {kind}. The previous image was kept.'}, status=500)
+    return JsonResponse({'success': True, 'url': url})
 
 
 @api_errors(provider_for_request)
@@ -183,143 +125,86 @@ def game_screenshot_image(request):
         return JsonResponse({"error": "Could not retrieve the screenshot."}, status=502)
 
 
-# Delete, Swap, Add actions
 @ensure_csrf_cookie
+@require_POST
 def upload_game_screenshots(request):
-    if request.method != "POST":
-        return JsonResponse(
-            {"success": False, "message": "Invalid request method."}, status=400
-        )
-
-    igdb_id = request.POST.get("igdb_id")
+    igdb_id = request.POST.get('igdb_id')
     if not igdb_id:
-        return JsonResponse(
-            {"success": False, "message": "Missing igdb_id."}, status=400
-        )
+        return JsonResponse({'success': False, 'message': 'Missing igdb_id.'}, status=400)
+
+    action = request.headers.get('X-Action', 'replace')
+    if action not in ('add', 'replace', 'delete'):
+        return JsonResponse({'success': False, 'message': 'Invalid action.'}, status=400)
+    try:
+        limit = max(1, int(request.POST['limit'])) if 'limit' in request.POST else None
+    except ValueError:
+        return JsonResponse({'success': False, 'message': 'Invalid screenshot limit.'}, status=400)
+
+    if action == 'delete':
+        screenshot_urls = request.POST.getlist('screenshot_urls[]') or [request.POST.get('screenshot_url')]
+        screenshot_urls = {url for url in screenshot_urls if url}
+        if not screenshot_urls:
+            return JsonResponse({'success': False, 'message': 'Missing screenshot_url.'}, status=400)
+        uploads = []
+    else:
+        uploads = [(file, os.path.splitext(file.name)[1].lower())
+                   for file in request.FILES.getlist('screenshots[]')]
+        supported = ('.jpg', '.jpeg', '.png')
+        if action == 'replace' and any(extension not in supported for _, extension in uploads):
+            return JsonResponse({'success': False, 'message': 'Choose only JPG or PNG screenshots.'}, status=400)
+        uploads = [(file, extension) for file, extension in uploads if extension in supported]
+        if not uploads:
+            return JsonResponse({'success': False, 'message': 'No supported screenshots uploaded.'}, status=400)
 
     try:
-        media_item = MediaItem.objects.get(
-            media_type="game", provider_ids__igdb=str(igdb_id)
-        )
+        item_id = MediaItem.objects.values_list('pk', flat=True).get(media_type='game', provider_ids__igdb=str(igdb_id))
+        with MediaFileBatch() as files:
+            new_urls = [files.save_upload(f'screenshots/game_{item_id}{extension}', file)
+                        for file, extension in uploads]
+            with transaction.atomic():
+                # Acquire the SQLite write lock before reading the current set or its positions.
+                if not MediaItem.objects.filter(pk=item_id).update(last_updated=F('last_updated')):
+                    raise MediaItem.DoesNotExist
+                shots = Screenshot.objects.filter(item_id=item_id)
+                removed = shots.none()
+                if action == 'replace':
+                    removed = shots
+                elif action == 'delete':
+                    removed = shots.filter(url__in=screenshot_urls)
+                    if set(removed.values_list('url', flat=True)) != screenshot_urls:
+                        return JsonResponse({
+                            'success': False,
+                            'message': 'One or more screenshots no longer belong to this game. Refresh the page and try again.',
+                        }, status=404)
+                previous = media_paths(list(removed.values_list('url', flat=True)))
+                removed.delete()
+                if new_urls:
+                    start = (shots.aggregate(last=Max('position'))['last'] or 0) + 1
+                    Screenshot.objects.bulk_create([
+                        Screenshot(item_id=item_id, url=url, is_full_url=False, position=position)
+                        for position, url in enumerate(new_urls, start)
+                    ])
+                    files.keep_on_commit(media_paths(new_urls))
+                transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
     except MediaItem.DoesNotExist:
-        return JsonResponse(
-            {"success": False, "message": "Game not found."}, status=404
-        )
+        return JsonResponse({'success': False, 'message': 'Game not found.'}, status=404)
+    except MediaItem.MultipleObjectsReturned:
+        return JsonResponse({'success': False, 'message': 'More than one saved game has this provider ID.'}, status=409)
+    except (OSError, DatabaseError):
+        return JsonResponse({'success': False, 'message': 'Could not update the screenshots.'}, status=500)
 
-    action = request.headers.get("X-Action", "replace")  # default to replace
+    shots = Screenshot.objects.filter(item_id=item_id).order_by('position', 'date_added', 'pk')
+    if action != 'delete':
+        return JsonResponse({'success': True, 'message': 'Screenshots updated.',
+                             'screenshots': list(shots.values('url', 'is_full_url'))})
 
-    def generate_unique_filename(index, ext):
-        timestamp = int(time.time() * 1000)
-        flat_path = f"screenshots/igdb_{igdb_id}_{index}_{timestamp}{ext}"
-        return get_sharded_path(flat_path)
-
-    # DELETE action
-    if action == "delete":
-        try:
-            limit = max(1, int(request.POST["limit"])) if "limit" in request.POST else None
-        except ValueError:
-            return JsonResponse({"success": False, "message": "Invalid screenshot limit."}, status=400)
-        screenshot_urls = request.POST.getlist("screenshot_urls[]")
-        if not screenshot_urls:
-            screenshot_urls = [request.POST.get("screenshot_url")]
-        screenshot_urls = list(dict.fromkeys(url for url in screenshot_urls if url))
-        if not screenshot_urls:
-            return JsonResponse(
-                {"success": False, "message": "Missing screenshot_url."}, status=400
-            )
-
-        screenshots = list(media_item.game_screenshots.filter(url__in=screenshot_urls))
-        if {shot.url for shot in screenshots} != set(screenshot_urls):
-            return JsonResponse(
-                {"success": False, "message": "One or more screenshots no longer belong to this game. Refresh the page and try again."},
-                status=404,
-            )
-
-        # Only remove files referenced by this game's saved screenshot records.
-        try:
-            for shot in screenshots:
-                if not shot.is_full_url and shot.url.startswith(settings.MEDIA_URL):
-                    filename = shot.url[len(settings.MEDIA_URL):]
-                    default_storage.delete(filename)
-                shot.delete()
-        except OSError:
-            return JsonResponse(
-                {"success": False, "message": "Could not delete every screenshot. Refresh the page to check which were removed before trying again."},
-                status=500,
-            )
-
-        # Return updated list from DB
-        queryset = media_item.game_screenshots.order_by('position', 'date_added', 'pk')
-        if request.POST.get("favorites_only") == "true":
-            queryset = queryset.filter(is_favorite=True)
-        total = queryset.count()
-        rows = queryset[:limit] if limit is not None else queryset
-        return_screenshots = [serialize_game_screenshot(shot) for shot in rows]
-        return JsonResponse(
-            {
-                "success": True,
-                "message": "Screenshots deleted.",
-                "screenshots": return_screenshots,
-                "total": total,
-                "has_more": total > len(return_screenshots),
-            }
-        )
-
-    # ADD / REPLACE actions
-    files = request.FILES.getlist("screenshots[]")
-    files = [file for file in files if os.path.splitext(file.name)[1].lower() in (".jpg", ".jpeg", ".png")]
-    if not files:
-        return JsonResponse(
-            {"success": False, "message": "No supported screenshots uploaded."}, status=400
-        )
-
-    if action == "replace":
-        from core.models import Screenshot
-        # Safely remove old files using DB
-        for s in media_item.game_screenshots.all():
-            if s.url:
-                file_path = os.path.join(settings.MEDIA_ROOT, s.url.replace(settings.MEDIA_URL, ""))
-                if os.path.exists(file_path):
-                    os.remove(file_path)
-                    
-        media_item.game_screenshots.all().delete()
-        start_index = 1
-
-    elif action == "add":
-        from django.db.models import Max
-        
-        # Get highest position from DB to avoid collisions
-        max_pos = media_item.game_screenshots.aggregate(Max('position'))['position__max']
-        start_index = (max_pos or 0) + 1
-
-    else:
-        return JsonResponse(
-            {"success": False, "message": "Invalid action."}, status=400
-        )
-
-    from core.models import Screenshot
-    screenshot_objs = []
-
-    for i, file in enumerate(files, start=start_index):
-        ext = os.path.splitext(file.name)[1].lower()
-        if ext not in [".jpg", ".jpeg", ".png"]:
-            continue
-        filename = generate_unique_filename(i, ext)
-        default_storage.save(filename, file)
-        url = f"/media/{filename}"
-        screenshot_objs.append(Screenshot(item=media_item, url=url, is_full_url=False, position=i))
-
-    Screenshot.objects.bulk_create(screenshot_objs)
-    
-    return_screenshots = [{"url": s.url, "is_full_url": s.is_full_url} for s in media_item.game_screenshots.all()]
-
-    return JsonResponse(
-        {
-            "success": True,
-            "message": "Screenshots updated.",
-            "screenshots": return_screenshots,
-        }
-    )
+    if request.POST.get('favorites_only') == 'true':
+        shots = shots.filter(is_favorite=True)
+    total = shots.count()
+    rows = shots[:limit] if limit is not None else shots
+    screenshots = [serialize_game_screenshot(shot) for shot in rows]
+    return JsonResponse({'success': True, 'message': 'Screenshots deleted.',
+                         'screenshots': screenshots, 'total': total, 'has_more': total > len(screenshots)})
 
 
 @require_POST
@@ -424,61 +309,45 @@ def reorder_music_videos(request):
 def set_video_as_cover(request):
     try:
         data = json.loads(request.body)
-        source_id = data.get("source_id")
-        position = data.get("position")
+        source_id = data.get('source_id')
+        item = MediaItem.objects.get(media_type='music', provider_ids__musicbrainz=str(source_id))
         video_id = data.get('video_id')
+        video = (item.music_videos.filter(pk=video_id).first() if video_id is not None
+                 else item.music_videos.filter(position=data.get('position')).first())
+        youtube_id = re.search(r'youtube\.com/watch\?v=([\w-]{11})(?:&|$)', video.url) if video else None
+        if not youtube_id:
+            return JsonResponse({'error': 'Video not found.'}, status=404)
 
-        item = MediaItem.objects.get(provider_ids__musicbrainz=str(source_id))
-        
-        from core.models import MusicVideo
-        video = item.music_videos.filter(pk=video_id).first() if video_id is not None else item.music_videos.filter(position=position).first()
-
-        if not video or "youtube.com/watch?v=" not in video.url:
-            return JsonResponse({"error": "Video not found"}, status=404)
-            
-        video_url = video.url
-
-        # Extract video ID and get thumbnail
-        video_id = video_url.split("v=")[1].split("&")[0]
-        max_res_url = f"https://img.youtube.com/vi/{video_id}/maxresdefault.jpg"
-
+        thumbnail_base = f'https://img.youtube.com/vi/{youtube_id[1]}/'
+        thumbnail_url = thumbnail_base + 'hqdefault.jpg'
         try:
-            img_check = requests.head(max_res_url, timeout=3)
-            if (
-                img_check.status_code == 200
-                and int(img_check.headers.get("content-length", 0)) > 5000
-            ):
-                thumbnail_url = max_res_url
-            else:
-                thumbnail_url = f"https://img.youtube.com/vi/{video_id}/hqdefault.jpg"
-        except Exception:
-            thumbnail_url = f"https://img.youtube.com/vi/{video_id}/hqdefault.jpg"
+            image = requests.head(thumbnail_base + 'maxresdefault.jpg', timeout=3)
+            if image.status_code == 200 and int(image.headers.get('content-length', 0)) > 5000:
+                thumbnail_url = thumbnail_base + 'maxresdefault.jpg'
+        except (requests.RequestException, ValueError):
+            pass
 
-        # Delete old cover file if it exists
-        if item.cover_url:
-            old_file_path = os.path.join(settings.MEDIA_ROOT, item.cover_url.replace("/media/", ""))
-            if os.path.exists(old_file_path):
-                os.remove(old_file_path)
-
-        # Delete old banner file if it exists
-        if item.banner_url:
-            old_file_path = os.path.join(settings.MEDIA_ROOT, item.banner_url.replace("/media/", ""))
-            if os.path.exists(old_file_path):
-                os.remove(old_file_path)
-
-        # Download and save
-        cache_bust = int(time.time() * 1000)
-        local_poster = download_image(
-            thumbnail_url, f"posters/musicbrainz_{source_id}_{cache_bust}.jpg"
-        )
-        local_banner = download_image(
-            thumbnail_url, f"banners/musicbrainz_{source_id}_{cache_bust}.jpg"
-        )
-
-        item.cover_url = local_poster
-        item.banner_url = local_banner
-        item.save()
-
-        return JsonResponse({"success": True})
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        with MediaFileBatch() as files:
+            url = download_image(thumbnail_url, f'posters/musicbrainz_{item.pk}.jpg')
+            if not url:
+                return JsonResponse({'error': 'The YouTube preview could not be downloaded.'}, status=502)
+            with transaction.atomic():
+                current = MediaItem.objects.select_for_update().get(pk=item.pk)
+                if (current.cover_url, current.banner_url) != (item.cover_url, item.banner_url):
+                    return JsonResponse({'error': 'The images changed. Reload the page and try again.'}, status=409)
+                if not current.music_videos.filter(pk=video.pk, url=video.url).exists():
+                    return JsonResponse({'error': 'This video was removed.'}, status=404)
+                previous = media_paths([current.cover_url, current.banner_url])
+                current.cover_url = current.banner_url = url
+                current.save(update_fields=['cover_url', 'banner_url'])
+                files.keep_on_commit(media_paths(url))
+                transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
+        return JsonResponse({'success': True})
+    except (ValueError, TypeError, AttributeError):
+        return JsonResponse({'error': 'Invalid video selection.'}, status=400)
+    except MediaItem.DoesNotExist:
+        return JsonResponse({'error': 'Item not found.'}, status=404)
+    except MediaItem.MultipleObjectsReturned:
+        return JsonResponse({'error': 'More than one saved track has this provider ID.'}, status=409)
+    except (OSError, DatabaseError):
+        return JsonResponse({'error': 'Could not save the images.'}, status=500)

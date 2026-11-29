@@ -55,6 +55,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Collection State
   let editCurrentCollections = [];
+  let initialEditValues;
+  let initialEditCollections;
   let editAllCollections = [];
   window.ModalTagFields?.attach({
     control: document.getElementById('edit-collection-select'),
@@ -418,7 +420,6 @@ function updateTotalDisplays(item) {
     form.dataset.mediaType = item.media_type;
     form.dataset.itemId = item.id;
     form.dataset.ratingMode = item.rating_mode;
-    form.dataset.initialRating = String(item.personal_rating ?? '');
     
     const coverContainer = document.querySelector('.modal-cover');
     if (coverContainer) {
@@ -454,7 +455,6 @@ if (dateGroup && dateInput) {
     } else {
         dateGroup.style.display = "none";
     }
-    form.dataset.initialDate = dateInput.value;
 }
 
 // --- Collections ---
@@ -562,7 +562,11 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
 
     // Helper to set select value and trigger change
     function setRatingValue(val) {
-      ratingSelect.value = val;
+      const value = String(val ?? '');
+      if (value && !Array.from(ratingSelect.options).some(option => option.value === value)) {
+        ratingSelect.add(new Option(value, value));
+      }
+      ratingSelect.value = value;
       ratingSelect.dispatchEvent(new Event('change'));
     }
 
@@ -751,6 +755,8 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
         .filter(group => getComputedStyle(group).display !== 'none');
       fields.classList.toggle('three-columns', visibleFields.length >= 5);
     }
+    initialEditValues = Object.fromEntries(new FormData(form));
+    initialEditCollections = item.show_collections_field ? [...editCurrentCollections] : null;
   }
 
   // Card edit button click - use event delegation
@@ -914,104 +920,30 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
   const form = document.getElementById("edit-form");
   if (form) {
     form.addEventListener("submit", function (e) {
-      // --- Always sync custom rating UI to select before serializing form ---
-      const ratingSelect = form.querySelector('select[name="personal_rating"]');
-
       e.preventDefault();
-
       const itemId = form.dataset.itemId;
-      if (!itemId) {
-        console.error("Missing item ID on form");
-        return;
-      }
-
-
-      // If stars UI is present, get selected star value
-      const starsDiv = form.querySelector('.rating-stars');
-      let customRatingHandled = false;
-      if (starsDiv) {
-        const stars = Array.from(starsDiv.querySelectorAll('.star'));
-        let selectedStars = 0;
-        for (let i = 0; i < stars.length; i++) {
-          if (stars[i].classList.contains('selected')) selectedStars++;
-        }
-        if (selectedStars > 0) {
-          // Ensure select has this value as an option
-          let found = false;
-          for (let i = 0; i < ratingSelect.options.length; i++) {
-            if (ratingSelect.options[i].value == String(selectedStars)) {
-              found = true;
-              break;
-            }
-          }
-          if (!found) {
-            const opt = document.createElement('option');
-            opt.value = selectedStars;
-            opt.textContent = `${selectedStars} star${selectedStars > 1 ? 's' : ''}`;
-            opt.selected = true;
-            ratingSelect.appendChild(opt);
-          }
-          ratingSelect.value = selectedStars;
-        } else {
-          ratingSelect.value = '';
-        }
-        customRatingHandled = true;
-      }
-      // If number input UI is present, get its value
-      const numberDiv = form.querySelector('.rating-number');
-      if (numberDiv) {
-        const numInput = numberDiv.querySelector('input[type="number"]');
-        if (numInput) {
-          if (numInput.value !== '') {
-            // Ensure select has this value as an option
-            let found = false;
-            for (let i = 0; i < ratingSelect.options.length; i++) {
-              if (ratingSelect.options[i].value == String(numInput.value)) {
-                found = true;
-                break;
-              }
-            }
-            if (!found) {
-              const opt = document.createElement('option');
-              opt.value = numInput.value;
-              opt.textContent = numInput.value;
-              opt.selected = true;
-              ratingSelect.appendChild(opt);
-            }
-            ratingSelect.value = numInput.value;
-          } else {
-            ratingSelect.value = '';
-          }
-        }
-        customRatingHandled = true;
-      }
-      // For faces, the select is already set by UI logic
-      // Make sure the select is not disabled
-      ratingSelect.disabled = false;
-
-      // Only use fallback if no custom UI handled the value
-      // For faces mode, do NOT auto-select 1 (bad) if nothing is chosen
-      if (!customRatingHandled && !ratingSelect.value) {
-        const ratingMode = form.dataset.ratingMode || (window.currentRatingMode || null);
-        if (ratingMode !== 'faces') {
-          for (let i = 0; i < ratingSelect.options.length; i++) {
-            if (ratingSelect.options[i].value !== "") {
-              ratingSelect.value = ratingSelect.options[i].value;
-              break;
-            }
-          }
-        }
-        // else: leave as blank for faces mode
-      }
-
+      if (!itemId || !initialEditValues) return;
 
       const formData = Object.fromEntries(new FormData(form));
-      // Unrelated edits must not replace the stored score with its rounded display value.
-      if (formData.personal_rating === form.dataset.initialRating) delete formData.personal_rating;
-      // Only an intentional date edit may override the automatic date preference.
-      if (formData.date_added === form.dataset.initialDate) delete formData.date_added;
-      formData.collections = editCurrentCollections; // Append custom array to payload
-      // Debug: log the value being sent for personal_rating
+      const changes = {};
+      for (const field of ['status', 'personal_rating', 'date_added', 'notes', 'progress_main',
+        'progress_secondary', 'repeats']) {
+        if (Object.hasOwn(formData, field) && formData[field] !== initialEditValues[field]) {
+          changes[field] = formData[field];
+        }
+      }
+      if (initialEditCollections) {
+        const added = editCurrentCollections.filter(id => !initialEditCollections.includes(id));
+        const removed = initialEditCollections.filter(id => !editCurrentCollections.includes(id));
+        if (added.length) changes.collections_added = added;
+        if (removed.length) changes.collections_removed = removed;
+      }
+      if (Object.keys(changes).length === 0) {
+        modal.classList.add('modal-hidden');
+        overlay.classList.add('modal-hidden');
+        window.modalScrollLock.unlock('edit-item');
+        return;
+      }
 
       fetch(`/edit-item/${itemId}/`, {
         method: "POST",
@@ -1019,7 +951,7 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
           "Content-Type": "application/json",
           "X-CSRFToken": getCookie("csrftoken"),
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(changes),
       })
         .then(res => res.json())
         .then(res => {

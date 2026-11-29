@@ -1,13 +1,33 @@
-"""Track refresh downloads and remove only files inside the media directory."""
+"""Track files created by a media operation until its database writes succeed."""
 from contextvars import ContextVar
 from pathlib import Path
+from urllib.parse import quote, unquote
+from uuid import uuid4
 import logging
 
+from django.apps import apps
 from django.conf import settings
+from django.core.files.storage import default_storage
+from django.db import models, transaction
+from django.db.models import Q
 
 
 logger = logging.getLogger(__name__)
 current_downloads = ContextVar('refresh_downloads', default=None)
+STRUCTURAL_IMAGE_FIELDS = ('cast', 'seasons', 'episodes', 'related_titles')
+STORED_MEDIA_FIELDS = {
+    'core.mediaitem': ('cover_url', 'banner_url', 'cast', 'seasons', 'episodes', 'related_titles'),
+    'core.screenshot': ('url',),
+    'core.favoriteperson': ('image_url', 'known_for', 'related_media', 'directed',
+                            'produced', 'crew_credits', 'media_appearances', 'voice_actors'),
+    'core.collection': ('cover_url',),
+    'core.newschannel': ('avatar_url',),
+}
+
+
+def media_field_requested(field):
+    batch = current_downloads.get()
+    return batch is None or batch.fields is None or field in batch.fields
 
 
 def media_paths(value):
@@ -20,10 +40,15 @@ def media_paths(value):
             paths.update(media_paths(child))
     elif isinstance(value, str) and value.startswith(settings.MEDIA_URL):
         root = Path(settings.MEDIA_ROOT).resolve()
-        candidate = (root / value[len(settings.MEDIA_URL):]).resolve()
+        relative = unquote(value[len(settings.MEDIA_URL):].split('?', 1)[0].split('#', 1)[0])
+        candidate = (root / relative).resolve()
         if candidate.is_relative_to(root) and candidate != root:
             paths.add(candidate)
     return paths
+
+
+def stored_media_paths(obj):
+    return media_paths([getattr(obj, field) for field in STORED_MEDIA_FIELDS.get(obj._meta.label_lower, ())])
 
 
 def remove_media_files(paths):
@@ -41,11 +66,53 @@ def remove_media_files(paths):
             logger.warning('Could not remove an unused media file: %s', path)
 
 
-class RefreshDownloads:
-    def __init__(self, provider):
+def remove_replaced_media_files(paths):
+    """Delete previous files after commit, retaining files shared by another record."""
+    candidates = set(paths)
+    if not candidates:
+        return
+    root = Path(settings.MEDIA_ROOT).resolve()
+    relative = {path: path.relative_to(root).as_posix() for path in candidates if path.is_relative_to(root)}
+    candidates.intersection_update(relative)
+    for label, fields in STORED_MEDIA_FIELDS.items():
+        model = apps.get_model(label)
+        pending = list(candidates)
+        scalar = [name for name in fields if not isinstance(model._meta.get_field(name), models.JSONField)]
+        nested = [name for name in fields if name not in scalar]
+        for index in range(0, len(pending), 100):
+            urls = {settings.MEDIA_URL + url for path in pending[index:index + 100]
+                    for url in (relative[path], quote(relative[path]))}
+            query = Q()
+            for field in scalar:
+                query |= Q(**{f'{field}__in': urls})
+            if query:
+                for values in model.objects.filter(query).values_list(*scalar).iterator(chunk_size=100):
+                    candidates.difference_update(media_paths(values))
+        if nested and candidates:
+            rows = model.objects.all()
+            if len(candidates) <= 30:
+                query = Q()
+                for path in candidates:
+                    for url in {relative[path], quote(relative[path])}:
+                        for field in nested:
+                            query |= Q(**{f'{field}__icontains': settings.MEDIA_URL + url})
+                rows = rows.filter(query)
+            matches = rows.values_list(*nested).iterator(chunk_size=100)
+            for values in matches:
+                candidates.difference_update(media_paths(values))
+        if not candidates:
+            return
+    remove_media_files(candidates)
+
+
+class MediaFileBatch:
+    def __init__(self, provider=None, *, strict=False, fields=None):
         self.provider = provider
+        self.strict = strict
+        self.fields = fields
         self.created = set()
         self.retained = set()
+        self.downloaded_urls = {}
         self.committed = False
         self.failure = None
 
@@ -56,6 +123,20 @@ class RefreshDownloads:
     def keep(self, paths):
         self.retained.update(paths)
 
+    def keep_on_commit(self, paths):
+        self.keep(paths)
+        transaction.on_commit(self.mark_committed)
+
+    def save_upload(self, name, file):
+        from core.services.g_utils import get_sharded_path
+
+        path = Path(name)
+        name = get_sharded_path(path.with_stem(f'{path.stem}_{uuid4().hex}').as_posix())
+        self.created.update(media_paths(default_storage.url(name)))
+        stored_url = default_storage.url(default_storage.save(name, file))
+        self.created.update(media_paths(stored_url))
+        return stored_url
+
     def mark_committed(self):
         # Later cleanup errors must never delete files the database now uses.
         self.committed = True
@@ -64,3 +145,9 @@ class RefreshDownloads:
         current_downloads.reset(self.token)
         retained = self.retained if exc_type is None or self.committed else set()
         remove_media_files(self.created - retained)
+
+
+class RefreshDownloads(MediaFileBatch):
+    def __init__(self, provider, *, fields=None, metadata_only=False):
+        super().__init__(provider, strict=True, fields=fields)
+        self.metadata_only = metadata_only

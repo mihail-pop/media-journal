@@ -11,6 +11,8 @@ from django.conf import settings
 from django.core.serializers import serialize
 from django.db import transaction
 
+from core.services.g_media_files import stored_media_paths
+
 
 def export_archive(task):
     # Imported on use: g_backup owns the public API and shared format helpers.
@@ -35,6 +37,7 @@ def export_archive(task):
                 temporary_paths.add(Path(files.name).resolve())
             registry = backup_models()
             counts = {model._meta.label_lower: 0 for model in registry}
+            expected_media = set()
             total_records = 0
             for model in registry:
                 check_cancelled(task)
@@ -45,6 +48,7 @@ def export_archive(task):
                 for model in registry:
                     for obj in model.objects.order_by(model._meta.pk.name).iterator(chunk_size=500):
                         check_cancelled(task)
+                        expected_media.update(stored_media_paths(obj))
                         yield obj
                         counts[model._meta.label_lower] += 1
                         processed += 1
@@ -78,12 +82,19 @@ def export_archive(task):
                         relative = path.relative_to(root).as_posix()
                         if relative in (DATA_FILE, MANIFEST_FILE):
                             raise ValueError(f'Reserved backup filename in media directory: {relative}')
+                        expected_media.discard(resolved)
                         files.write(json.dumps(relative) + '\n')
                         file_count += 1
                         if file_count % 100 == 0:
                             task.details = f'{file_count:,} files found'
 
                 check_cancelled(task)
+                if expected_media:
+                    example = min(path.relative_to(root).as_posix() for path in expected_media)
+                    raise ValueError(
+                        f'Backup is missing {len(expected_media)} local media file(s) referenced by the library. '
+                        f'For example: {example}. Restore or replace the missing files, then try again.'
+                    )
                 archive.writestr(MANIFEST_FILE, json.dumps({
                     'format_version': 2, 'models': counts, 'file_count': file_count,
                     'datetime_precision': 'microseconds',

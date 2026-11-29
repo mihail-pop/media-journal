@@ -106,6 +106,10 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (error) { /* The item is saved even if storage is unavailable. */ }
       location.reload();
     } catch (error) {
+      if (error.apiError?.error_code === 'already_saved') {
+        location.reload();
+        return;
+      }
       saving = false;
       buttons.forEach(button => { button.disabled = false; });
       notification?.remove();

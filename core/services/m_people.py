@@ -1,14 +1,16 @@
 from core.services.g_api_errors import ApiError, ApiClient, require_api_data
-import os
 import logging
 import datetime
-import time
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 import requests
-from django.conf import settings
+from django.db import transaction
+from django.db.models import F
 from django.utils.text import slugify
 
 from core.models import APIKey, FavoritePerson, MediaPersonLink
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files, stored_media_paths
 from core.services.g_utils import download_image
 
 logger = logging.getLogger(__name__)
@@ -823,11 +825,6 @@ def fetch_character_data(character_id, force_refresh=False):
 
 def save_favorite_actor_character(name, image_url, type, person_id=None, source=None):
     type, source = resolve_person_identity(type, person_id, source)
-    existing_count = FavoritePerson.objects.filter(type=type).count()
-    position = existing_count + 1
-
-    timestamp = int(time.time() * 1000)
-    slug_name = slugify(name)
 
     additional_data = {}
     high_quality_image_url = image_url  
@@ -864,52 +861,42 @@ def save_favorite_actor_character(name, image_url, type, person_id=None, source=
                 "voice_actors": character_data.get("voice_actors"),
             }
 
-    final_image_url = high_quality_image_url
-    if high_quality_image_url:
-        ext = high_quality_image_url.split(".")[-1].split("?")[0]
-        # Historical folder names deliberately remain actors/characters.
-        relative_path = f"favorites/{type}s/{slug_name}_{timestamp}.{ext}"
-        local_url = download_image(high_quality_image_url, relative_path)
-        final_image_url = local_url or high_quality_image_url
+    with MediaFileBatch() as files:
+        final_image_url = high_quality_image_url
+        if high_quality_image_url and not media_paths(high_quality_image_url):
+            extension = PurePosixPath(urlsplit(high_quality_image_url).path).suffix.lower()
+            if extension not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
+                extension = '.jpg'
+            # Historical folder names deliberately remain actors/characters.
+            relative_path = f'favorites/{type}s/{slugify(name)}{extension}'
+            final_image_url = download_image(high_quality_image_url, relative_path) or high_quality_image_url
 
-    person = FavoritePerson.objects.create(
-        name=name,
-        image_url=final_image_url,
-        type=type,
-        position=position,
-        person_id=person_id,
-        source=source,
-        **additional_data,
-    )
+        with transaction.atomic():
+            FavoritePerson.objects.filter(pk=-1).update(position=F('position'))
+            existing = favorite_person_queryset(type, person_id, source, name).first()
+            if existing:
+                return existing
+            position = FavoritePerson.objects.filter(type=type).count() + 1
+            person = FavoritePerson.objects.create(
+                name=name, image_url=final_image_url, type=type, position=position,
+                person_id=person_id, source=source, **additional_data,
+            )
+            files.keep_on_commit(media_paths(final_image_url))
     return person
 
 
 def delete_favorite_person_and_reorder(person_id):
     try:
-        person = FavoritePerson.objects.get(id=person_id)
-        person_type = person.type
-
-        # Only delete image files that are in the favorites directory
-        if person.image_url and person.image_url.startswith(settings.MEDIA_URL):
-            # Convert URL to file system path
-            relative_path = person.image_url.replace(settings.MEDIA_URL, "").lstrip("/")
-            # Only delete if it's in the favorites directory
-            if relative_path.startswith("favorites/"):
-                local_path = os.path.join(settings.MEDIA_ROOT, relative_path)
-                if os.path.isfile(local_path):
-                    try:
-                        os.remove(local_path)
-                    except Exception as e:
-                        print(f"Failed to delete image file {local_path}: {e}")
-
-        # Delete the person record from DB
-        person.delete()
-
-        # Reorder remaining people of the same type
-        favorites = FavoritePerson.objects.filter(type=person_type).order_by("position")
-        for i, fav in enumerate(favorites, start=1):
-            fav.position = i
-            fav.save()
+        with transaction.atomic():
+            person = FavoritePerson.objects.select_for_update().get(pk=person_id)
+            previous = stored_media_paths(person)
+            person_type = person.type
+            person.delete()
+            favorites = list(FavoritePerson.objects.filter(type=person_type).order_by('position', 'pk'))
+            for position, favorite in enumerate(favorites, 1):
+                favorite.position = position
+            FavoritePerson.objects.bulk_update(favorites, ['position'])
+            transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
         return True
     except FavoritePerson.DoesNotExist:
         return False

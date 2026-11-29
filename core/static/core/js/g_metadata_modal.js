@@ -4,6 +4,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const closeBtn = document.getElementById("metadata-close-btn");
   const form = document.getElementById("metadata-form");
   let currentItemId = null;
+  let initialMetadata;
 
   if (!modal) return;
 
@@ -370,6 +371,8 @@ document.addEventListener("DOMContentLoaded", function () {
           }
         }
 
+        initialMetadata = metadataFormData();
+
         // Show Modal
         modal.classList.remove("md-modal-hidden");
         overlay.classList.remove("md-modal-hidden");
@@ -414,15 +417,30 @@ document.addEventListener("DOMContentLoaded", function () {
   setupImagePreview("metadata-cover-input", "metadata-cover-preview", "metadata-cover-container");
 
   // Form Submission
+  function metadataFormData() {
+    const data = new FormData(form);
+    data.set('genres', metadataCurrentGenres.join(','));
+    data.set('creators', metadataCurrentCreators.join(','));
+    return data;
+  }
+
   form.addEventListener("submit", function(e) {
     e.preventDefault();
-    if (!currentItemId) return;
+    if (!currentItemId || !initialMetadata) return;
 
-    const formData = new FormData(form);
-    
-    // Inject genres and creators manually since they are customized components
-    formData.append("genres", metadataCurrentGenres.join(","));
-    formData.append("creators", metadataCurrentCreators.join(","));
+    const formData = metadataFormData();
+    const lengthChanged = ['length_hours', 'length_minutes']
+      .some(field => formData.get(field) !== initialMetadata.get(field));
+    for (const [field, value] of Array.from(formData.entries())) {
+      if ((value instanceof File && !value.name) || (typeof value === 'string' && value === initialMetadata.get(field)
+          && !(lengthChanged && ['length_hours', 'length_minutes'].includes(field)))) {
+        formData.delete(field);
+      }
+    }
+    if ([...formData.keys()].length === 0) {
+      closeModal();
+      return;
+    }
 
     const submitBtn = form.querySelector('.md-save-btn');
     submitBtn.disabled = true;

@@ -12,6 +12,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import MediaItem
+from core.services.g_item_save import saved_provider_item
 from core.services.m_books import OPEN_LIBRARY_TIMEOUT
 
 
@@ -124,7 +125,7 @@ def openlib_detail(request, work_id):
     item = None
     deadline = time.monotonic() + 30 if request.GET.get("after_delete") == "1" else None
     try:
-        item = MediaItem.objects.get(provider_ids__openlib=str(work_id))
+        item = saved_provider_item('book', 'openlib', work_id)
 
         raw_date = item.release_date or ""
         formatted_release_date = ""

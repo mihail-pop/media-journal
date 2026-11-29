@@ -1,13 +1,10 @@
 from core.services.g_api_errors import ApiError, api_errors, provider_for_request
 import os
 import json
-import time
 import logging
 
-from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import JsonResponse
-from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 from core.models import FavoritePerson, MediaItem, MediaPersonLink
@@ -21,7 +18,7 @@ from core.services.m_people import (
     delete_favorite_person_and_reorder,
 )
 from core.services.p_person_details import refresh_favorite_person
-from core.services.g_utils import get_sharded_path
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
 
 logger = logging.getLogger(__name__)
 
@@ -68,40 +65,25 @@ def upload_person_image(request):
         return JsonResponse({"error": "Unsupported file type."}, status=400)
 
     try:
-        person = favorite_person_queryset(person_type, person_id, request.POST.get('source')).get()
-
-        # Generate cache-busting filename
-        timestamp = int(time.time() * 1000)
-        slug_name = slugify(person.name)
-        base_name = f"{slug_name}_{timestamp}"
-        
-        flat_relative_path = f"favorites/{person_type}s/{base_name}{ext}"
-        sharded_relative_path = get_sharded_path(flat_relative_path)
-        new_path = os.path.join(settings.MEDIA_ROOT, sharded_relative_path)
-        
-        os.makedirs(os.path.dirname(new_path), exist_ok=True)
-
-        # Remove old image if it's in favorites directory
-        if person.image_url and person.image_url.startswith(settings.MEDIA_URL):
-            relative_path = person.image_url.replace(settings.MEDIA_URL, "").lstrip("/")
-            if relative_path.startswith("favorites/"):
-                old_path = os.path.join(settings.MEDIA_ROOT, relative_path)
-                if os.path.exists(old_path):
-                    os.remove(old_path)
-
-        # Save new file
-        with open(new_path, "wb+") as destination:
-            for chunk in uploaded_file.chunks():
-                destination.write(chunk)
-
-        relative_url = f"{settings.MEDIA_URL}{sharded_relative_path}"
-        person.image_url = relative_url
-        person.save(update_fields=["image_url"])
-
-        return JsonResponse({"success": True, "url": relative_url})
-
+        selected = favorite_person_queryset(person_type, person_id, request.POST.get('source')).first()
+        if selected is None:
+            raise FavoritePerson.DoesNotExist
+        with MediaFileBatch() as files:
+            url = files.save_upload(f'favorites/{selected.type}s/person_{selected.pk}{ext}', uploaded_file)
+            with transaction.atomic():
+                person = FavoritePerson.objects.select_for_update().get(pk=selected.pk)
+                previous = media_paths(person.image_url)
+                person.image_url = url
+                person.save(update_fields=['image_url'])
+                files.keep_on_commit(media_paths(url))
+                transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
+        return JsonResponse({'success': True, 'url': url})
     except FavoritePerson.DoesNotExist:
-        return JsonResponse({"error": "Person not found."}, status=404)
+        return JsonResponse({'error': 'Person not found.'}, status=404)
+    except ValueError as error:
+        return JsonResponse({'error': str(error)}, status=400)
+    except (OSError, DatabaseError):
+        return JsonResponse({'error': 'Could not save the new image.'}, status=500)
 
 
 @ensure_csrf_cookie

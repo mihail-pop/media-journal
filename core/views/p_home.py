@@ -1,28 +1,16 @@
-import os
-import shutil
-import logging
-
-from django.conf import settings
 from django.http import JsonResponse
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_POST
 
 from core.models import MediaItem
-from core.services.p_home import acquire_media_lock, release_media_lock
-
-logger = logging.getLogger(__name__)
 
 
 @ensure_csrf_cookie
 @require_POST
 def dismiss_notification(request, item_id):
-    try:
-        item = MediaItem.objects.get(id=item_id)
-        item.notification = False
-        item.save()
+    if MediaItem.objects.filter(pk=item_id).update(notification=False):
         return JsonResponse({"success": True})
-    except MediaItem.DoesNotExist:
-        return JsonResponse({"error": "Item not found"}, status=404)
+    return JsonResponse({"error": "Item not found"}, status=404)
     
 @ensure_csrf_cookie
 @require_POST

@@ -1,4 +1,3 @@
-from django.db import transaction
 from core.services.g_api_errors import ApiError, ApiClient, MusicBrainzBusy, require_api_data
 import time
 import threading
@@ -14,7 +13,9 @@ from django.http import JsonResponse
 from django.utils.http import parse_http_date_safe
 
 from core.models import MediaItem
-from core.services.g_utils import apply_initial_item_status, download_image
+from core.services.g_item_save import save_provider_item
+from core.services.g_media_files import media_field_requested
+from core.services.g_utils import download_image
 from core.context_processors import version_context
 
 logger = logging.getLogger(__name__)
@@ -359,13 +360,9 @@ def save_musicbrainz_item(recording_id, *, http=None, prepare_only=False, initia
                         f"https://img.youtube.com/vi/{best_video}/hqdefault.jpg"
                     )
                 cache_bust = int(time.time() * 1000)
-                local_poster = download_image(
-                    thumbnail_url,
-                    f"posters/musicbrainz_{recording_id}_{cache_bust}.jpg",
-                )
-                local_banner = download_image(
-                    thumbnail_url,
-                    f"banners/musicbrainz_{recording_id}_{cache_bust}.jpg",
+                folder = 'posters' if media_field_requested('cover_url') else 'banners'
+                local_poster = local_banner = download_image(
+                    thumbnail_url, f"{folder}/musicbrainz_{recording_id}_{cache_bust}.jpg",
                 )
             else:
                 print("[SAVE] No match found, saving without YouTube link")
@@ -398,7 +395,7 @@ def save_musicbrainz_item(recording_id, *, http=None, prepare_only=False, initia
         title=title,
         media_type="music",
         source="musicbrainz",
-        provider_ids={"musicbrainz": str(recording_id)},
+        provider_ids={"musicbrainz": str(recording_data['id'])},
         cover_url=local_poster,
         banner_url=local_banner if "local_banner" in locals() else "",
         overview=overview,
@@ -411,19 +408,7 @@ def save_musicbrainz_item(recording_id, *, http=None, prepare_only=False, initia
     )
     if prepare_only:
         return {"item": item_data, "music_videos": youtube_links}
-    apply_initial_item_status(item_data, initial_status)
-    with transaction.atomic():
-        item = MediaItem.objects.create(**item_data)
-
-        from core.models import MusicVideo
-        MusicVideo.objects.bulk_create([
-            MusicVideo(
-                item=item,
-                url=v["url"],
-                position=v.get("position", i+1)
-            )
-            for i, v in enumerate(youtube_links)
-        ])
+    save_provider_item(item_data, initial_status, music_videos=youtube_links)
 
     return JsonResponse({"success": True, "message": "Song added to list"})
 

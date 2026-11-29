@@ -682,8 +682,16 @@ class RefreshTask(threading.Thread):
             from core.services.g_media_files import RefreshDownloads
             from core.services.g_refresh import STRUCTURAL_FIELDS, RefreshConflict, apply_refresh, prepared_data
 
+            fields = list(STRUCTURAL_FIELDS)
+            for choice, names in {
+                'title': ('title',), 'overview': ('overview',),
+                'release_date': ('release_date',), 'genres': ('genres',),
+                'creators': ('creators',), 'progress': ('total_main', 'total_secondary'),
+            }.items():
+                if choice in self.selected_fields:
+                    fields.extend(names)
             try:
-                with RefreshDownloads(source) as downloads:
+                with RefreshDownloads(source, fields=fields, metadata_only=True) as downloads:
                     if source == 'tmdb':
                         if '_s' in source_id:
                             tmdb_id, season_number = source_id.split('_s')
@@ -708,14 +716,6 @@ class RefreshTask(threading.Thread):
                         processed += 1
                         continue
                     prepared = prepared_data(result, source)
-                    fields = list(STRUCTURAL_FIELDS)
-                    for choice, names in {
-                        'title': ('title',), 'overview': ('overview',),
-                        'release_date': ('release_date',), 'genres': ('genres',),
-                        'creators': ('creators',), 'progress': ('total_main', 'total_secondary'),
-                    }.items():
-                        if choice in self.selected_fields:
-                            fields.extend(names)
                     if self._cancel_event.is_set():
                         return
                     apply_refresh(item, prepared, fields, downloads, notify=True)

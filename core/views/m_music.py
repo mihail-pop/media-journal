@@ -9,6 +9,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import MediaItem
+from core.services.g_item_save import saved_provider_item
 from core.services.m_music import fetch_musicbrainz_once, fetch_musicbrainz_recording, musicbrainz_search_terms
 
 
@@ -113,7 +114,7 @@ def musicbrainz_search(request):
 def musicbrainz_detail(request, recording_id):
     item = None
     try:
-        item = MediaItem.objects.get(provider_ids__musicbrainz=str(recording_id))
+        item = saved_provider_item('music', 'musicbrainz', recording_id)
 
         # Fetch and auto-repair positions if any are corrupted/duplicated # Remove auto-repair after one year or so it's a temporary fix that won't be needed forever
         videos = list(item.music_videos.all().order_by('position'))

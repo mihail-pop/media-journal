@@ -3,6 +3,7 @@
 from django.db.models import Q
 
 from core.models import MediaItem
+from core.services.g_media_files import current_downloads, media_paths
 
 
 PROVIDER_PAUSE_ERRORS = {'unavailable', 'rate_limited'}
@@ -29,4 +30,8 @@ def update_background_metadata(item, **changes):
             match |= Q(**{f'{field}__isnull': True})
         condition &= match
 
-    return bool(MediaItem.objects.filter(condition).update(**changes))
+    saved = bool(MediaItem.objects.filter(condition).update(**changes))
+    files = current_downloads.get()
+    if saved and files is not None:
+        files.keep_on_commit(media_paths(changes))
+    return saved

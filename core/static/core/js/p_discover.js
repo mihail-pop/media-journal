@@ -223,108 +223,102 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function createCard(item) {
+  function safeImageUrl(value) {
+    if (typeof value !== 'string' || !value) return null;
+    try {
+      const url = new URL(value, location.href);
+      if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch (error) { /* Invalid provider image URL. */ }
+    return null;
+  }
+
+  function createCard(item, saved = false, check = true) {
     const card = document.createElement('div');
     card.className = 'card';
-    card.setAttribute('data-type', item.media_type); // Sets "movie", "tv", "music", "book", etc.
-    
+    card.dataset.type = item.media_type;
+
+    const identity = encodeURIComponent(item.id);
     let linkUrl = '#';
-
-    const sourcePrefix = item.source || (
-      item.media_type === 'game' ? 'igdb' :
-      item.media_type === 'book' ? 'openlib' :
-      item.media_type === 'music' ? 'musicbrainz' :
-      item.media_type === 'movie' || item.media_type === 'tv' ? 'tmdb' : 
-      'mal'
-    );
-    
     if (item.media_type === 'movie' || item.media_type === 'tv') {
-      linkUrl = `/tmdb/${item.media_type}/${item.id}/`;
+      linkUrl = `/tmdb/${item.media_type}/${identity}/`;
     } else if (item.media_type === 'anime' || item.media_type === 'manga') {
-      linkUrl = `/${sourcePrefix}/${item.media_type}/${item.id}/`;
-    } else if (item.media_type === 'game') {
-      linkUrl = `/igdb/game/${item.id}/`;
-    } else if (item.media_type === 'book') {
-      linkUrl = `/openlib/book/${item.id}/`;
-    } else if (item.media_type === 'music') {
-      linkUrl = `/musicbrainz/music/${item.id}/`;
+      const source = item.source === 'anilist' ? 'anilist' : 'mal';
+      linkUrl = `/${source}/${item.media_type}/${identity}/`;
+    } else if (['game', 'book', 'music'].includes(item.media_type)) {
+      linkUrl = `/${getSourceFromMediaType(item.media_type)}/${item.media_type}/${identity}/`;
     }
-    
-    const posterUrl = item.poster_path || '/static/core/img/placeholder.png';
-    
-    card.innerHTML = `
-      <a href="${linkUrl}" class="card-link">
-        <img src="${posterUrl}" onerror="this.src='/static/core/img/placeholder.png'" alt="${item.title}" loading="lazy">
-        <!-- Button is now inside the link, making its position relative to the image -->
-        <button class="add-to-list-btn" data-id="${item.id}" data-type="${item.media_type}" data-title="${item.title}" data-poster="${posterUrl}" data-item="${encodeURIComponent(JSON.stringify(item))}" style="display: none;"><span class="discover-add-symbol">+</span></button>
-      </a>
-      <div class="card-title">${item.title}</div>
-    `;
-    
-    bindCard(card, item);
 
+    const placeholder = '/static/core/img/placeholder.png';
+    const link = document.createElement('a');
+    link.className = 'card-link';
+    link.href = linkUrl;
+    const image = document.createElement('img');
+    image.loading = 'lazy';
+    image.alt = item.title || '';
+    image.addEventListener('error', () => { image.src = placeholder; }, { once: true });
+    image.src = safeImageUrl(item.poster_path) || placeholder;
+    const button = document.createElement('button');
+    button.className = 'add-to-list-btn';
+    button.type = 'button';
+    button.classList.toggle('in-list', saved);
+    const title = document.createElement('div');
+    title.className = 'card-title';
+    title.textContent = item.title || '';
+    link.append(image, button);
+    card.append(link, title);
+    bindCard(card, item, check);
     return card;
   }
-  
-  function showTooltip(e, item) {
-    hideTooltip(); // Remove any existing tooltip
-    
+
+  function showTooltip(event, item) {
+    hideTooltip();
+
     const tooltip = document.createElement('div');
     tooltip.className = 'hover-tooltip';
-    
-    // Add backdrop/banner image if available
-    let content = '<div class="tooltip-surface">';
-    if (item.backdrop_path) {
-      content += '<div class="tooltip-backdrop"></div>';
+    const surface = document.createElement('div');
+    surface.className = 'tooltip-surface';
+    const backdropUrl = safeImageUrl(item.backdrop_path);
+    if (backdropUrl) {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'tooltip-backdrop';
+      backdrop.style.setProperty('--tooltip-backdrop-image', `url(${JSON.stringify(backdropUrl)})`);
+      surface.appendChild(backdrop);
     }
-    
-    content += `<div class="tooltip-content">`;
-    content += `<h3>${item.title}</h3>`;
-    
-    if (item.score) {
-      content += `<div class="tooltip-score">★ ${item.score}/10</div>`;
+
+    const content = document.createElement('div');
+    content.className = 'tooltip-content';
+
+    function addLine(tag, text, className) {
+      const line = document.createElement(tag);
+      if (className) line.className = className;
+      line.textContent = text;
+      content.appendChild(line);
     }
-    
+
+    addLine('h3', item.title || '');
+    if (item.score) addLine('div', `★ ${item.score}/10`, 'tooltip-score');
     if (item.release_date) {
-      const date = new Date(item.release_date);
-      const formatted = date.toLocaleDateString('en-GB', { 
-        day: '2-digit', 
-        month: 'short', 
-        year: 'numeric' 
+      const formatted = new Date(item.release_date).toLocaleDateString('en-GB', {
+        day: '2-digit', month: 'short', year: 'numeric',
       });
-      content += `<div class="tooltip-date">${formatted}</div>`;
+      addLine('div', formatted, 'tooltip-date');
     }
-    
-    if (item.genres && item.genres.length > 0) {
-      content += `<div class="tooltip-genres">${item.genres.slice(0, 3).join(', ')}</div>`;
+    if (Array.isArray(item.genres) && item.genres.length) {
+      addLine('div', item.genres.slice(0, 3).join(', '), 'tooltip-genres');
     }
-    
-    if (item.next_airing) {
-      // Create a prefix for the season number, default to empty string
-      let seasonPrefix = '';
-  
-      // Check if a season number exists in the data (TMDb TV shows will have this, AniList anime won't)
-      if (item.next_episode && item.next_episode.season) {
-        seasonPrefix = `(S${item.next_episode.season}) `;
-      }
-  
-      content += `<div class="tooltip-next">${seasonPrefix}Episode ${item.next_episode.episode} airs ${item.next_airing}</div>`;
+    if (item.next_airing && item.next_episode) {
+      const prefix = item.next_episode.season ? `(S${item.next_episode.season}) ` : '';
+      addLine('div', `${prefix}Episode ${item.next_episode.episode} airs ${item.next_airing}`, 'tooltip-next');
     }
-    
-    if (item.overview) {
-      const shortOverview = item.overview.length > 200 ? item.overview.substring(0, 200) + '...' : item.overview;
-      content += `<div class="tooltip-overview">${shortOverview}</div>`;
+    if (typeof item.overview === 'string' && item.overview) {
+      const overview = item.overview.length > 200 ? item.overview.slice(0, 200) + '...' : item.overview;
+      addLine('div', overview, 'tooltip-overview');
     }
-    
-    content += `</div></div>`;
-    
-    tooltip.innerHTML = content;
-    const backdrop = tooltip.querySelector('.tooltip-backdrop');
-    if (backdrop) backdrop.style.setProperty('--tooltip-backdrop-image', `url(${JSON.stringify(item.backdrop_path)})`);
+
+    surface.appendChild(content);
+    tooltip.appendChild(surface);
     document.body.appendChild(tooltip);
-    
-    // Position tooltip
-    const rect = e.target.closest('.card').getBoundingClientRect();
+    const rect = event.currentTarget.getBoundingClientRect();
     tooltip.style.left = (rect.right + 10) + 'px';
     tooltip.style.top = (rect.top - 2) + 'px';
   }
@@ -495,7 +489,8 @@ document.addEventListener('DOMContentLoaded', () => {
       
       const btn = e.target;
       
-      const rawItem = JSON.parse(decodeURIComponent(btn.dataset.item));
+      const rawItem = cardStates.get(btn.closest('.card'))?.item;
+      if (!rawItem) return;
       
       const payload = {
         source: rawItem.source,
@@ -658,6 +653,11 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (error) {
       if (state.version !== version) return;
       state.saving = false;
+      if (error.apiError?.error_code === 'already_saved') {
+        state.stale = false;
+        renderSavedState(card, true);
+        return;
+      }
       btn.replaceChildren(...originalContent);
       btn.disabled = false;
       if (error.name !== 'AbortError') ApiFeedback.notify(error, itemData.source, { retry, retryFirst: true });
@@ -672,7 +672,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.closest('.card-link')) {
       const state = cardStates.get(e.target.closest('.card'));
       window.history.replaceState({
-        html: cardGrid.innerHTML,
+        cards: [...cardGrid.children].map(card => {
+          const { item, saved } = cardStates.get(card);
+          return { item, saved };
+        }),
         currentPage: currentPage,
         hasMorePages: failedPage !== null ? true : hasMorePages,
         failedPage: failedPage,
@@ -698,20 +701,17 @@ document.addEventListener('DOMContentLoaded', () => {
     showFilterSection(currentType);
     
     const state = window.history.state;
-    if (state?.html) {
-      cardGrid.innerHTML = state.html;
+    if (Array.isArray(state?.cards) && state.cards.length) {
       currentPage = state.currentPage;
       hasMorePages = state.hasMorePages;
       // A failed page is retried after Back, never restored as a real end.
       if (state.failedPage) currentPage = state.failedPage;
       
-      cardGrid.querySelectorAll('.card').forEach(card => {
-        const btn = card.querySelector('.add-to-list-btn');
-        const itemData = JSON.parse(decodeURIComponent(btn.dataset.item));
-        if (itemData.source === 'tmdb' || itemData.source === 'igdb') {
-          renderedItems.add(`${itemData.media_type}:${itemData.id}`);
+      state.cards.forEach(({ item, saved }) => {
+        if (item.source === 'tmdb' || item.source === 'igdb') {
+          renderedItems.add(`${item.media_type}:${item.id}`);
         }
-        bindCard(card, itemData, false);
+        cardGrid.appendChild(createCard(item, saved, false));
       });
       refreshReturnedCards();
 

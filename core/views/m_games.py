@@ -9,6 +9,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import APIKey, MediaItem
+from core.services.g_item_save import saved_provider_item
 from core.services.m_games import get_igdb_token, search_igdb_games
 from core.services.g_api import serialize_game_screenshot
 from core.services.g_utils import adult_content_allowed
@@ -62,7 +63,7 @@ def igdb_search(request):
 @api_errors('igdb', detail_page=True)
 def igdb_detail(request, igdb_id):
     try:
-        item = MediaItem.objects.get(provider_ids__igdb=str(igdb_id))
+        item = saved_provider_item('game', 'igdb', igdb_id)
         in_my_list = True
     except MediaItem.DoesNotExist:
         in_my_list = False

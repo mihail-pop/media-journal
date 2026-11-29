@@ -1,24 +1,24 @@
 import os
 import json
 import uuid
-import time
 import datetime
 import datetime as dt
-from core.services.g_api_errors import api_errors, provider_for_request
+from core.services.g_api_errors import ApiError, api_errors, provider_for_request
 
 from django.apps import apps
-from django.conf import settings
 from django.http import JsonResponse
 from django.utils import timezone
-from django.core.files.storage import FileSystemStorage
 from django.views.decorators.csrf import ensure_csrf_cookie
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max, F
 from django.views.decorators.http import require_GET, require_POST
 
-from core.models import MediaItem, Collection, CollectionItem, AppSettings
+from core.models import MediaItem, Collection, AppSettings
 from core.services.g_activity import item_activity_state, record_item_activity
-from core.services.g_utils import display_to_rating, rating_to_display, rating_from_edit, get_sharded_path
+from core.services.g_collections import collection_ids, set_media_collections
+from core.services.g_item_save import provider_items
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files, stored_media_paths
+from core.services.g_utils import display_to_rating, rating_to_display, rating_from_edit
 from core.services.m_books import save_openlib_item
 from core.services.m_games import save_igdb_item
 from core.services.m_music import save_musicbrainz_item
@@ -49,37 +49,21 @@ def add_to_list(request):
     source_id = str(data["source_id"])
     media_type = data["media_type"]
 
-    lookup_key = f"provider_ids__{source}"
+    supported = {'tmdb': ('movie', 'tv'), 'anilist': ('anime', 'manga'), 'mal': ('anime', 'manga'),
+                 'igdb': ('game',), 'openlib': ('book',), 'musicbrainz': ('music',)}
+    if not isinstance(source, str) or media_type not in supported.get(source, ()):
+        return JsonResponse({'error': 'Unsupported source or media type.'}, status=400)
+    if provider_items(media_type, {source: source_id}).exists():
+        raise ApiError(source, 'already_saved')
 
-    # Prevent duplicate entries
-    if MediaItem.objects.filter(
-        media_type=media_type,
-        **{lookup_key: source_id}
-    ).exists():
-        return JsonResponse({"error": "Item already in list"}, status=400)
-
-    # Route to the correct handler (TMDB, MAL, IGDB, etc.)
-    if source == "tmdb":
-        return save_tmdb_item(media_type, source_id, initial_status=initial_status)
-
-    if source in ["anilist", "mal"]:
-        return save_anilist_item(
-            media_type, 
-            anilist_id=source_id if source == "anilist" else None,
-            mal_id=source_id if source == "mal" else None,
-            initial_status=initial_status,
-        )
-
-    if source == "igdb":
-        return save_igdb_item(source_id, initial_status=initial_status)
-
-    if source == "openlib":
-        return save_openlib_item(source_id, initial_status=initial_status)
-
-    if source == "musicbrainz":
-        return save_musicbrainz_item(source_id, initial_status=initial_status)
-
-    return JsonResponse({"error": "Unsupported source"}, status=400)
+    with MediaFileBatch(source):
+        if source == 'tmdb':
+            return save_tmdb_item(media_type, source_id, initial_status=initial_status)
+        if source in ('anilist', 'mal'):
+            identity_field = 'anilist_id' if source == 'anilist' else 'mal_id'
+            return save_anilist_item(media_type, initial_status=initial_status, **{identity_field: source_id})
+        save_item = {'igdb': save_igdb_item, 'openlib': save_openlib_item, 'musicbrainz': save_musicbrainz_item}[source]
+        return save_item(source_id, initial_status=initial_status)
 
 
 @ensure_csrf_cookie
@@ -96,25 +80,29 @@ def add_season_to_list(request):
         tmdb_id = data.get("tmdb_id")
         season_number = data.get("season_number")
 
-        if not tmdb_id or season_number is None:
+        if not str(tmdb_id).isdecimal() or not str(season_number).isdecimal():
             return JsonResponse(
                 {"error": "Missing tmdb_id or season_number"}, status=400
             )
 
-        return save_tmdb_season(tmdb_id, season_number, initial_status=initial_status)
-
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        tmdb_id, season_number = int(tmdb_id), int(season_number)
+        if provider_items('tv', {'tmdb': f'{tmdb_id}_s{season_number}'}).exists():
+            raise ApiError('tmdb', 'already_saved')
+        with MediaFileBatch('tmdb'):
+            return save_tmdb_season(tmdb_id, season_number, initial_status=initial_status)
+    except (ValueError, TypeError):
+        return JsonResponse({'error': 'Invalid season selection.'}, status=400)
 
 @ensure_csrf_cookie
 @require_POST
 def create_custom_item(request):
+    with MediaFileBatch() as files:
+        return _create_custom_item(request, files)
+
+
+def _create_custom_item(request, files):
     try:
-        collection_ids = {int(value) for value in request.POST.getlist("collections")}
-        if collection_ids:
-            existing_ids = set(Collection.objects.filter(id__in=collection_ids).values_list('id', flat=True))
-            if existing_ids != collection_ids:
-                raise ValueError("A selected collection no longer exists. Reopen the modal and select collections again.")
+        selected_collections = collection_ids({'collections': request.POST.getlist('collections')}, 'collections')
 
         # 1. Base Variables & Normalization
         media_type_raw = request.POST.get("media_type", "movie").lower()
@@ -154,28 +142,15 @@ def create_custom_item(request):
         custom_id = f"custom_{uuid.uuid4().hex}"
         provider_ids = {source: custom_id}
 
-        # 3. Handle File Uploads with proper naming
-        cache_bust = int(time.time() * 1000)
-        fs = FileSystemStorage(location=settings.MEDIA_ROOT)
-        
-        def save_custom_image(file_obj, image_type):
-            if not file_obj:
+        def save_custom_image(field, folder):
+            upload = request.FILES.get(field)
+            if not upload:
                 return ""
-            
-            ext = os.path.splitext(file_obj.name)[1] or ".jpg"
-            folder = "posters" if image_type == "poster" else "banners"
-            
-            if source in ["tmdb", "anilist"]:
-                flat_filename = f"{folder}/{source}_{media_type}_{custom_id}_{cache_bust}{ext}"
-            else:
-                flat_filename = f"{folder}/{source}_{custom_id}_{cache_bust}{ext}"
-                
-            sharded_filename = get_sharded_path(flat_filename)
-            saved_name = fs.save(sharded_filename, file_obj)
-            return fs.url(saved_name)
+            extension = os.path.splitext(upload.name)[1] or '.jpg'
+            return files.save_upload(f'{folder}/{source}_{media_type}_{custom_id}{extension}', upload)
 
-        cover_url = save_custom_image(request.FILES.get("cover_image"), "poster")
-        banner_url = save_custom_image(request.FILES.get("banner_image"), "banner")
+        cover_url = save_custom_image('cover_image', 'posters')
+        banner_url = save_custom_image('banner_image', 'banners')
 
         # 4. Handle Formatting numbers
         def parse_int(val):
@@ -267,21 +242,10 @@ def create_custom_item(request):
                 date_added=date_added
             )
 
-            if collection_ids:
-                last_positions = dict(
-                    CollectionItem.objects.filter(collection_id__in=collection_ids)
-                    .order_by().values('collection_id')
-                    .annotate(last_position=Max('position'))
-                    .values_list('collection_id', 'last_position')
-                )
-                CollectionItem.objects.bulk_create([
-                    CollectionItem(
-                        collection_id=collection_id,
-                        item=new_item,
-                        position=(last_positions.get(collection_id) or 0) + 1,
-                    )
-                    for collection_id in collection_ids
-                ])
+            if selected_collections:
+                set_media_collections(new_item, selected_collections)
+
+            files.keep_on_commit(media_paths([cover_url, banner_url]))
 
         # 6. Format Display Rating for frontend
         try:
@@ -324,8 +288,12 @@ def create_custom_item(request):
 
 @ensure_csrf_cookie
 def edit_metadata(request, item_id):
+    with MediaFileBatch() as files:
+        return _edit_metadata(request, item_id, files)
+
+
+def _edit_metadata(request, item_id, files):
     if request.method == "POST":
-        uploaded_names = []
         try:
             item = MediaItem.objects.get(id=item_id)
 
@@ -365,37 +333,17 @@ def edit_metadata(request, item_id):
             if "total_secondary" in request.POST:
                 item.total_secondary = parse_int(request.POST.get("total_secondary"))
 
-            # Image processing
-            fs = FileSystemStorage(location=settings.MEDIA_ROOT)
-            cache_bust = int(time.time() * 1000)
+            for upload_name, field, folder in (
+                ('cover_image', 'cover_url', 'posters'),
+                ('banner_image', 'banner_url', 'banners'),
+            ):
+                upload = request.FILES.get(upload_name)
+                if upload:
+                    extension = os.path.splitext(upload.name)[1] or '.jpg'
+                    setattr(item, field, files.save_upload(f'{folder}/item_{item_id}{extension}', upload))
 
-            if "cover_image" in request.FILES:
-                file_obj = request.FILES["cover_image"]
-                ext = os.path.splitext(file_obj.name)[1] or ".jpg"
-                if item.source in ["tmdb", "anilist"]:
-                    flat_filename = f"posters/{item.source}_{item.media_type}_{item.source_id}_{cache_bust}{ext}"
-                else:
-                    flat_filename = f"posters/{item.source}_{item.source_id}_{cache_bust}{ext}"
-                
-                sharded_filename = get_sharded_path(flat_filename)
-                saved_name = fs.save(sharded_filename, file_obj)
-                uploaded_names.append(saved_name)
-                item.cover_url = fs.url(saved_name)
-
-            if "banner_image" in request.FILES:
-                file_obj = request.FILES["banner_image"]
-                ext = os.path.splitext(file_obj.name)[1] or ".jpg"
-                if item.source in ["tmdb", "anilist"]:
-                    flat_filename = f"banners/{item.source}_{item.media_type}_{item.source_id}_{cache_bust}{ext}"
-                else:
-                    flat_filename = f"banners/{item.source}_{item.source_id}_{cache_bust}{ext}"
-                
-                sharded_filename = get_sharded_path(flat_filename)
-                saved_name = fs.save(sharded_filename, file_obj)
-                uploaded_names.append(saved_name)
-                item.banner_url = fs.url(saved_name)
-
-            update_fields = ['title', 'release_date', 'overview', 'genres', 'creators']
+            update_fields = [field for field in ('title', 'release_date', 'overview', 'genres', 'creators')
+                             if field in request.POST]
             update_fields.extend(field for field in ('progress_main', 'progress_secondary', 'total_secondary') if field in request.POST)
             if ((item.media_type != 'movie' and 'total_main' in request.POST)
                     or (item.media_type == 'movie' and ('length_hours' in request.POST or 'length_minutes' in request.POST))):
@@ -408,28 +356,16 @@ def edit_metadata(request, item_id):
             with transaction.atomic():
                 current = MediaItem.objects.select_for_update().get(id=item_id)
                 activity_before = item_activity_state(current)
-                old_images = [getattr(current, field) for field in image_fields]
+                old_images = media_paths([getattr(current, field) for field in image_fields])
                 for field in update_fields:
                     setattr(current, field, getattr(item, field))
                 current.save(update_fields=update_fields)
                 record_item_activity(current, activity_before, origin='metadata')
 
-                def delete_old_images():
-                    for url in old_images:
-                        if url and url.startswith('/media/') and url not in (current.cover_url, current.banner_url):
-                            try:
-                                fs.delete(url.removeprefix('/media/'))
-                            except OSError:
-                                pass
-
-                transaction.on_commit(delete_old_images, robust=True)
+                files.keep_on_commit(stored_media_paths(current))
+                transaction.on_commit(lambda: remove_replaced_media_files(old_images), robust=True)
             return JsonResponse({"success": True})
         except Exception as e:
-            for name in uploaded_names:
-                try:
-                    fs.delete(name)
-                except OSError:
-                    pass
             import traceback
             traceback.print_exc()
             return JsonResponse({"success": False, "error": str(e)})
@@ -444,6 +380,10 @@ def edit_item(request, item_id):
             data = json.loads(request.body)
             item = MediaItem.objects.select_for_update().get(id=item_id)
             activity_before = item_activity_state(item)
+            editable_fields = ('status', 'personal_rating', 'date_added', 'notes', 'progress_main',
+                               'progress_secondary', 'total_main', 'total_secondary', 'repeats',
+                               'favorite', 'favorite_position')
+            previous = {field: getattr(item, field) for field in editable_fields}
 
             old_status = item.status
             quick_complete = False
@@ -609,15 +549,17 @@ def edit_item(request, item_id):
                             
                 item.favorite = new_favorite_status
 
-            if "collections" in data:
-                show_cols = app_settings.show_collections_field if app_settings else False
-                
-                # Only overwrite collections if the field is actually enabled in settings.
-                # Otherwise, the frontend hidden field sends an empty array [] and wipes it!
-                if show_cols:
-                    item.collections.set(data["collections"])
+            if app_settings and app_settings.show_collections_field:
+                if 'collections' in data:
+                    set_media_collections(item, collection_ids(data, 'collections'))
+                elif 'collections_added' in data or 'collections_removed' in data:
+                    current = set(item.collections.values_list('pk', flat=True))
+                    added = set(collection_ids(data, 'collections_added'))
+                    removed = set(collection_ids(data, 'collections_removed'))
+                    set_media_collections(item, (current - removed) | added)
 
-            item.save()
+            changed_fields = [field for field in editable_fields if getattr(item, field) != previous[field]]
+            item.save(update_fields=changed_fields)
 
             record_item_activity(item, activity_before)
 
@@ -667,84 +609,22 @@ def edit_item(request, item_id):
 @require_POST
 def delete_item(request, item_id):
     try:
-        item = MediaItem.objects.get(id=item_id)
-
-        # --- Delete associated image files if locally stored
-        media_root = settings.MEDIA_ROOT
-        paths_to_check = []
-
-        if item.cover_url and item.cover_url.startswith("/media/"):
-            paths_to_check.append(
-                os.path.join(media_root, item.cover_url.replace("/media/", ""))
+        with transaction.atomic():
+            item = MediaItem.objects.select_for_update().get(pk=item_id)
+            paths = stored_media_paths(item) | media_paths(
+                list(item.game_screenshots.values_list('url', flat=True))
             )
-        if item.banner_url and item.banner_url.startswith("/media/"):
-            paths_to_check.append(
-                os.path.join(media_root, item.banner_url.replace("/media/", ""))
-            )
-
-        # Skip cast processing for music (different structure)
-        if item.media_type != "music":
-            for i, member in enumerate(item.cast or []):
-                p = member.get("profile_path", "")
-                if p.startswith("/media/"):
-                    paths_to_check.append(
-                        os.path.join(media_root, p.replace("/media/", ""))
-                    )
-
-        for related in item.related_entries:
-            p = related.get("poster_path", "")
-            if p.startswith("/media/"):
-                paths_to_check.append(
-                    os.path.join(media_root, p.replace("/media/", ""))
-                )
-
-        for season in item.seasons or []:
-            p = season.get("poster_path", "")
-            if p.startswith("/media/"):
-                paths_to_check.append(
-                    os.path.join(media_root, p.replace("/media/", ""))
-                )
-
-        for shot in item.game_screenshots.all():
-            p = shot.url
-            if p.startswith("/media/"):
-                paths_to_check.append(
-                    os.path.join(media_root, p.replace("/media/", ""))
-                )
-
-        for episode in item.episodes or []:
-            p = episode.get("still_path", "")
-            if p.startswith("/media/"):
-                paths_to_check.append(
-                    os.path.join(media_root, p.replace("/media/", ""))
-                )
-
-        for path in paths_to_check:
-            try:
-                if os.path.exists(path):
-                    os.remove(path)
-            except Exception:
-                pass  # Ignore deletion errors
-
-        # --- Fix the gap if the item was favorited
-        if item.favorite and item.favorite_position is not None:
-            old_pos = item.favorite_position
-            MediaItem.objects.filter(
-                favorite=True, 
-                favorite_position__gt=old_pos
-            ).update(favorite_position=F('favorite_position') - 1)
-
-        # --- Delete the DB entry
-        item.delete()
-        return JsonResponse({"success": True})
-
+            if item.favorite and item.favorite_position is not None:
+                MediaItem.objects.filter(
+                    favorite=True, favorite_position__gt=item.favorite_position,
+                ).update(favorite_position=F('favorite_position') - 1)
+            item.delete()
+            transaction.on_commit(lambda: remove_replaced_media_files(paths), robust=True)
+        return JsonResponse({'success': True})
     except MediaItem.DoesNotExist:
-        return JsonResponse({"success": False, "error": "Item not found"})
-    except Exception as e:
-        import traceback
-
-        traceback.print_exc()  # Show full traceback in terminal
-        return JsonResponse({"success": False, "error": str(e)})
+        return JsonResponse({'success': False, 'error': 'Item not found'}, status=404)
+    except DatabaseError:
+        return JsonResponse({'success': False, 'error': 'Could not delete this item. Please try again.'}, status=503)
 
 
 @ensure_csrf_cookie
@@ -769,14 +649,14 @@ def refresh_item(request):
     if str(item.source_id).startswith('custom_'):
         return JsonResponse({'error': 'Custom items do not have API metadata to refresh.'}, status=400)
 
+    fields = list(METADATA_FIELDS) if refresh_type in ('all', 'data') else []
+    if refresh_type in ('all', 'cover'):
+        fields.append('cover_url')
+    if refresh_type in ('all', 'banner'):
+        fields.append('banner_url')
     try:
-        with RefreshDownloads(item.source) as downloads:
+        with RefreshDownloads(item.source, fields=fields, metadata_only=refresh_type == 'data') as downloads:
             prepared = prepare_full_refresh(item)
-            fields = list(METADATA_FIELDS) if refresh_type in ('all', 'data') else []
-            if refresh_type in ('all', 'cover'):
-                fields.append('cover_url')
-            if refresh_type in ('all', 'banner'):
-                fields.append('banner_url')
             apply_refresh(item, prepared, fields, downloads,
                           refresh_runtime=refresh_type in ('all', 'data'))
     except RefreshConflict as error:

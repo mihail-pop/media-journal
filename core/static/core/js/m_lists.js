@@ -1898,34 +1898,41 @@ updateSortButtons();
 
   if (checkStatusBtn) {
     checkStatusBtn.addEventListener("click", () => {
+      if (checkStatusBtn.disabled) return;
       let apiUrl = "";
+      let provider;
 
       switch (mediaType) {
         case "movies":
           apiUrl = "/api/check_planned_movie_statuses/";
+          provider = 'tmdb';
           break;
         case "tvshows":
           apiUrl = "/api/check_planned_tvseries_statuses/";
+          provider = 'tmdb';
           break;
         case "anime":
         case "manga":
           apiUrl = `/api/check_planned_anime_manga_statuses/?media_type=${mediaType}`;
+          provider = 'anilist';
           break;
         case "games":
           apiUrl = "/api/check_planned_game_statuses/";
+          provider = 'igdb';
           break;
         default:
           console.warn("Unknown media type for status check");
           return;
       }
 
+      checkStatusBtn.disabled = true;
       fetch(apiUrl)
-        .then(response => response.json())
+        .then(response => ApiFeedback.readResponse(response, provider))
         .then(statuses => {
           for (const [sourceId, status] of Object.entries(statuses)) {
-            const card = document.querySelector(`.card[data-source-id="${sourceId}"]`);
-            if (card && !card.querySelector(".status-dot")) {
-              const dot = document.createElement("div");
+            const card = document.querySelector(`.card[data-source-id="${CSS.escape(sourceId)}"]`);
+            if (card) {
+              const dot = card.querySelector('.status-dot') || document.createElement("div");
               dot.classList.add("status-dot");
 
               if (mediaType === "movies") {
@@ -1952,7 +1959,8 @@ updateSortButtons();
             }
           }
         })
-        .catch(err => console.error('Error checking statuses', err));
+        .catch(error => ApiFeedback.notify(error, provider, { retry: () => checkStatusBtn.click(), retryFirst: true }))
+        .finally(() => { checkStatusBtn.disabled = false; });
     });
   }
 

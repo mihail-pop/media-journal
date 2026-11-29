@@ -6,8 +6,9 @@ import datetime
 import requests
 from django.http import JsonResponse
 
-from core.models import MediaItem
-from core.services.g_utils import apply_initial_item_status, download_image
+from core.services.g_item_save import save_provider_item
+from core.services.g_media_files import current_downloads, media_field_requested
+from core.services.g_utils import download_image
 
 
 OPEN_LIBRARY_TIMEOUT = (5, 150)
@@ -33,17 +34,19 @@ def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status=
     search_url = f"https://openlibrary.org/search.json?q=key:/works/{work_id}&fields=author_name,number_of_pages_median"
     
     try:
-        search_response = (ApiClient('openlib', http)).get(search_url, timeout=timeout)
+        search_response = (ApiClient('openlib', http)).get(search_url, timeout=timeout) if (
+            media_field_requested('creators') or media_field_requested('total_main')
+        ) else None
         
         # Catch the 429 Rate Limit here
-        if search_response.status_code == 429:
+        if search_response is not None and search_response.status_code == 429:
             raise Exception("HTTP 429 Too Many Requests: Rate Limit Exceeded")
             
-        if search_response.status_code == 200:
+        if search_response is not None and search_response.status_code == 200:
             search_data = search_response.json()
             require_api_data(isinstance(search_data, dict) and isinstance(search_data.get('docs'), list), 'openlib')
-            from core.services.g_media_files import current_downloads
-            if current_downloads.get() is not None and not search_data['docs']:
+            batch = current_downloads.get()
+            if batch is not None and batch.strict and not search_data['docs']:
                 raise ApiError('openlib')
             if search_data.get("docs"):
                 doc = search_data["docs"][0]
@@ -116,7 +119,7 @@ def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status=
         title=title,
         media_type="book",
         source="openlib",
-        provider_ids={"openlib": str(work_id)},
+        provider_ids={"openlib": str(detail_data.get('key') or work_id).removeprefix('/works/')},
         cover_url=local_poster,
         banner_url="",
         overview=description,
@@ -130,8 +133,7 @@ def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status=
     )
     if prepare_only:
         return {"item": item_data}
-    apply_initial_item_status(item_data, initial_status)
-    MediaItem.objects.create(**item_data)
+    save_provider_item(item_data, initial_status)
 
     return JsonResponse({"success": True, "message": "Book added to list"})
 

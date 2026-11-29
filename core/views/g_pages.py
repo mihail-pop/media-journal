@@ -21,7 +21,6 @@ from django.views.decorators.http import require_GET, require_safe
 from core.models import APIKey, NavItem, MediaItem, Collection, CollectionItem, FavoritePerson, CalendarEvent, AppSettings, default_favorite_sections_order
 from core.services.p_home import (
     get_home_upcoming,
-    start_media_cleanup_loop,
     start_tmdb_background_loop,
     start_anilist_background_loop,
 )
@@ -75,7 +74,6 @@ def home_upcoming(request):
 def home(request):
     start_tmdb_background_loop()
     start_anilist_background_loop()
-    start_media_cleanup_loop()
 
     settings = AppSettings.objects.first()
 

@@ -22,18 +22,19 @@ class ApiError(Exception):
         self.message = {
             'busy': f'{name} is busy. Check API status.',
             'timeout': f'{name} took too long to respond.',
+            'already_saved': 'Item already in your list.',
             'rate_limited': f'{name} rate limit reached. Check API status.',
             'missing_key': f'Add your {name} API credentials in Settings.',
             'invalid_key': f'Check your {name} API credentials in Settings.',
             'not_found': f'This item could not be found on {name}.',
         }.get(code, f"Couldn’t load data from {name}. Check API status.")
-        self.status = {'rate_limited': 429, 'missing_key': 503, 'invalid_key': 503, 'timeout': 504,
+        self.status = {'rate_limited': 429, 'missing_key': 503, 'invalid_key': 503, 'timeout': 504, 'already_saved': 409,
                        'not_found': 404}.get(code, 503)
         super().__init__(self.message)
 
     def payload(self):
         return {'success': False, 'error': self.message, 'provider': self.provider,
-                'error_code': self.code, 'api_status_url': API_STATUS_URL}
+                'error_code': self.code, 'api_status_url': None if self.code == 'already_saved' else API_STATUS_URL}
 
 
 class MusicBrainzBusy(ApiError):

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import close_old_connections, transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.utils import timezone
 
 from core.models import Collection, CollectionItem, MediaItem, MusicVideo, Screenshot
@@ -372,14 +372,11 @@ def normalize(raw, config):
 
 
 def existing(kind, ids, *, trusted=False):
+    from core.services.g_item_save import provider_items
+
     if not trusted and SOURCES[kind] in ids:
         ids = {SOURCES[kind]: ids[SOURCES[kind]]}
-    query = Q()
-    for source, identity in ids.items():
-        query |= Q(**{f'provider_ids__{source}': str(identity)})
-        if source in ('tmdb', 'anilist', 'mal', 'igdb') and str(identity).isdigit():
-            query |= Q(**{f'provider_ids__{source}': int(identity)})
-    return MediaItem.objects.filter(query, media_type=kind).only('id').first() if ids else None
+    return provider_items(kind, ids).only('id').first()
 
 
 def match_row(http, row, query=None):
@@ -513,6 +510,16 @@ def _match(job_id, http):
 
 
 def _save_row(job_id, record, http):
+    from core.services.g_media_files import MediaFileBatch
+
+    with MediaFileBatch() as files:
+        _save_prepared_row(job_id, record, http, files)
+
+
+def _save_prepared_row(job_id, record, http, files):
+    from core.services.g_item_save import lock_provider_insert
+    from core.services.g_media_files import media_paths, stored_media_paths
+
     row = json.loads(record['normalized'])
     match = json.loads(record['match'])
     ids = {**row['provider_ids'], match['source']: match['id']}
@@ -544,6 +551,7 @@ def _save_row(job_id, record, http):
             data[field] = datetime.fromisoformat(row[field]) if field == 'date_added' else row[field]
     # Network and image preparation finish before this short write transaction.
     with transaction.atomic():
+        lock_provider_insert()
         local = existing(row['media_type'], data['provider_ids'], trusted=True)
         if local:
             row_update(job_id, record['number'], state='existing', item_id=local.pk, error='Already in your library; kept unchanged.')
@@ -567,6 +575,7 @@ def _save_row(job_id, record, http):
                 collection = Collection.objects.create(title=title, position=last + 1)
             last = collection.collectionitem_set.aggregate(last=Max('position'))['last'] or 0
             CollectionItem.objects.create(collection=collection, item=item, position=last + 1)
+        files.keep_on_commit(stored_media_paths(item) | media_paths(prepared.get('screenshots', [])))
     # On a crash after commit, the next attempt finds the same provider IDs and skips it.
     row_update(job_id, record['number'], state='imported', item_id=item.pk, error='')
 

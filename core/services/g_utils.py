@@ -58,9 +58,23 @@ def download_image(url, relative_path, *, timeout=10):
     from stat import S_IMODE
     from uuid import uuid4
     from core.services.g_api_errors import as_api_error
-    from core.services.g_media_files import current_downloads, remove_media_files
+    from core.services.g_media_files import STRUCTURAL_IMAGE_FIELDS, current_downloads, media_field_requested, remove_media_files
     
     batch = current_downloads.get()
+    if batch is not None:
+        path = Path(relative_path)
+        image_field = {
+            'posters': 'cover_url', 'banners': 'banner_url', 'cast': 'cast',
+            'seasons': 'seasons', 'episodes': 'episodes', 'related': 'related_titles',
+            'screenshots': 'screenshots',
+        }.get(path.parts[0])
+        if not media_field_requested(image_field):
+            return ""
+        if getattr(batch, 'metadata_only', False) and image_field in STRUCTURAL_IMAGE_FIELDS:
+            return url
+        if url in batch.downloaded_urls:
+            return batch.downloaded_urls[url]
+        relative_path = path.with_stem(f'{path.stem}_{uuid4().hex}').as_posix()
     temporary_path = None
     try:
         sharded_relative_path = get_sharded_path(relative_path)
@@ -83,11 +97,14 @@ def download_image(url, relative_path, *, timeout=10):
             os.chmod(temporary_path, permissions)
         os.replace(temporary_path, local_path)
         temporary_path = None
-        if batch is not None and not existed:
-            batch.created.add(local_path)
-        return settings.MEDIA_URL + sharded_relative_path
-    except Exception as e:
+        stored_url = settings.MEDIA_URL + sharded_relative_path
         if batch is not None:
+            if not existed:
+                batch.created.add(local_path)
+            batch.downloaded_urls[url] = stored_url
+        return stored_url
+    except Exception as e:
+        if batch is not None and batch.strict:
             batch.failure = as_api_error(e, batch.provider)
             if batch.failure.code == 'not_found':
                 from core.services.g_api_errors import ApiError

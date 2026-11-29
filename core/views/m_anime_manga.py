@@ -216,11 +216,12 @@ def anilist_detail(request, source, media_type, source_id):
                     item = None
                 else:
                     # Silently update the item with the missing ID and redirect/reload
-                    item.provider_ids["anilist"] = str(alt_anilist)
+                    before = item.provider_ids
+                    identities = {**before, 'anilist': str(alt_anilist)}
                     if alt_mal:
-                        item.provider_ids["mal"] = str(alt_mal)
-                    item.save()
-                    return redirect(request.path)
+                        identities['mal'] = str(alt_mal)
+                    if MediaItem.objects.filter(pk=item.pk, provider_ids=before).update(provider_ids=identities):
+                        return redirect(request.path)
 
         except ApiError:
             raise

@@ -1,16 +1,12 @@
-import logging
-import os
-import time
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
-from django.conf import settings
-from django.utils.text import slugify
+from django.db import transaction
 
 from core.models import FavoritePerson
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
 from core.services.g_utils import download_image
 from core.services.m_people import fetch_actor_data, fetch_character_data
-
-logger = logging.getLogger(__name__)
-
 
 def refresh_favorite_person(person_id, refresh_mode="data"):
     try:
@@ -30,31 +26,34 @@ def refresh_favorite_person(person_id, refresh_mode="data"):
         return False
 
     updates = {field: data.get(field) for field in fields}
-    updates['role'] = person.role or data.get('role')
     if person.type == 'actor':
         updates['birthday'] = data.get('birthday_raw') or data.get('birthday')
         updates['deathday'] = data.get('deathday_raw') or data.get('deathday')
 
-    old_image = person.image_url
-    fresh_image = data.get('image')
-    if refresh_mode == 'all' and fresh_image:
-        timestamp = time.time_ns()
-        extension = fresh_image.split('.')[-1].split('?')[0]
-        # Keep historical actors/characters image directories for compatibility.
-        relative_path = f'favorites/{person.type}s/{slugify(person.name)}_{timestamp}.{extension}'
-        local_url = download_image(fresh_image, relative_path)
-        if local_url:
-            updates['image_url'] = local_url
+    with MediaFileBatch() as files:
+        fresh_image = data.get('image')
+        if refresh_mode == 'all' and fresh_image:
+            extension = PurePosixPath(urlsplit(fresh_image).path).suffix.lower()
+            if extension not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
+                extension = '.jpg'
+            url = download_image(fresh_image, f'favorites/{person.type}s/person_{person.pk}{extension}')
+            if url:
+                updates['image_url'] = url
 
-    # Update only fetched fields; position, date_added, source, primary key and
-    # every MediaPersonLink stay intact. Failed API calls reach no writes.
-    updated = FavoritePerson.objects.filter(pk=person.pk).update(**updates)
-    if updated and updates.get('image_url') and old_image and old_image != updates['image_url']:
-        if old_image.startswith(settings.MEDIA_URL):
-            relative_path = old_image[len(settings.MEDIA_URL):].lstrip('/')
-            if relative_path.startswith('favorites/'):
-                try:
-                    os.remove(os.path.join(settings.MEDIA_ROOT, relative_path))
-                except OSError:
-                    logger.debug('Old person image could not be removed: %s', relative_path)
-    return bool(updated)
+        # A newer manual upload takes precedence over a pending refresh.
+        with transaction.atomic():
+            query = FavoritePerson.objects.filter(pk=person.pk)
+            current = query.select_for_update().first()
+            if current is None:
+                return False
+            if not current.role:
+                updates['role'] = data.get('role')
+            if current.image_url != person.image_url:
+                updates.pop('image_url', None)
+            if not query.update(**updates):
+                return False
+            if 'image_url' in updates:
+                previous = media_paths(current.image_url)
+                files.keep_on_commit(media_paths(updates['image_url']))
+                transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
+    return True

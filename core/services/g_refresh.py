@@ -4,10 +4,11 @@ from django.utils import timezone
 
 from core.models import MediaItem
 from core.services.g_api_errors import ApiError, as_api_error
-from core.services.g_media_files import media_paths, remove_media_files
+from core.services.g_media_files import STRUCTURAL_IMAGE_FIELDS, media_field_requested, media_paths, remove_replaced_media_files
+from core.services.g_relations import related_entries
 
 
-STRUCTURAL_FIELDS = ('cast', 'seasons', 'episodes', 'related_titles')
+STRUCTURAL_FIELDS = STRUCTURAL_IMAGE_FIELDS
 METADATA_FIELDS = STRUCTURAL_FIELDS + ('title', 'overview', 'release_date', 'genres',
                                       'creators', 'total_main', 'total_secondary')
 FILE_FIELDS = STRUCTURAL_FIELDS + ('cover_url', 'banner_url')
@@ -43,7 +44,10 @@ def prepare_full_refresh(item):
     if source == 'tmdb':
         if '_s' in identity:
             show, season = identity.split('_s')
-            result = save_tmdb_season(show, int(season), **kwargs)
+            if media_field_requested('cast') or media_field_requested('cover_url'):
+                result = save_tmdb_season(show, int(season), **kwargs)
+            else:
+                result = save_tmdb_item('tv', show, **kwargs)
         else:
             result = save_tmdb_item(item.media_type, identity, **kwargs)
     elif source in ('anilist', 'mal'):
@@ -54,7 +58,11 @@ def prepare_full_refresh(item):
     elif source == 'openlib':
         result = save_openlib_item(identity, **kwargs)
     elif source == 'musicbrainz':
-        result = save_musicbrainz_item(identity, **kwargs)
+        if media_field_requested('cover_url') or media_field_requested('banner_url'):
+            result = save_musicbrainz_item(identity, **kwargs)
+        else:
+            from core.services.p_settings import refresh_musicbrainz_item
+            result = refresh_musicbrainz_item(identity)
     else:
         raise ValueError('This item does not support metadata refresh.')
     return prepared_data(result, source)
@@ -81,6 +89,8 @@ def apply_refresh(item, data, fields, downloads, *, notify=False, refresh_runtim
         changed = []
         for name in fields:
             value = data[name]
+            if downloads.metadata_only and name in STRUCTURAL_FIELDS:
+                value = _keep_structural_images(name, getattr(current, name), value)
             # A missing image/runtime is not a replacement for a saved value.
             if name in ('cover_url', 'banner_url') and not value:
                 continue
@@ -97,7 +107,36 @@ def apply_refresh(item, data, fields, downloads, *, notify=False, refresh_runtim
         current.save(update_fields=list(dict.fromkeys(changed)))
         retained_values = [getattr(current, name, None) for name in FILE_FIELDS]
         after_files = media_paths(retained_values)
-        downloads.keep(after_files)
-        transaction.on_commit(downloads.mark_committed)
-        transaction.on_commit(lambda: remove_media_files(before_files - after_files), robust=True)
+        downloads.keep_on_commit(after_files)
+        transaction.on_commit(lambda: remove_replaced_media_files(before_files - after_files), robust=True)
     return current
+
+
+def _keep_structural_images(field, old, new):
+    """Use the saved thumbnail for matching entries during a metadata-only refresh."""
+    image_field, id_fields = {
+        'cast': ('profile_path', ('id',)),
+        'seasons': ('poster_path', ('season_number',)),
+        'episodes': ('still_path', ('episode_number',)),
+        'related_titles': ('poster_path', ('id', 'anilist_id', 'mal_id')),
+    }[field]
+    if field == 'related_titles':
+        entries_before, entries_after = related_entries(old), related_entries(new)
+    elif isinstance(old, list) and isinstance(new, list):
+        entries_before, entries_after = old, new
+    else:
+        return new
+
+    def keys(entry):
+        return [(name, str(entry[name])) for name in id_fields if entry.get(name) is not None]
+
+    images = {key: entry[image_field] for entry in entries_before
+              if isinstance(entry, dict) and media_paths(entry.get(image_field)) for key in keys(entry)}
+    updated = []
+    for entry in entries_after:
+        if isinstance(entry, dict):
+            previous = next((images[key] for key in keys(entry) if key in images), None)
+            if previous:
+                entry = {**entry, image_field: previous}
+        updated.append(entry)
+    return {**new, 'items': updated} if isinstance(new, dict) else updated

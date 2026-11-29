@@ -1,18 +1,16 @@
 from core.services.g_api_errors import api_errors, provider_for_request
 import os
 import json
-import time
 import uuid
 
 import requests
-from django.conf import settings
+from django.db import DatabaseError, transaction
 from django.http import JsonResponse
-from django.utils.text import slugify
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
 from core.models import APIKey, FavoritePerson
-from core.services.g_utils import get_sharded_path
+from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
 from core.services.m_people import (
     favorite_person_queryset,
     resolve_person_identity,
@@ -268,144 +266,78 @@ def load_more_cast(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+def _custom_person_details(request):
+    name = request.POST.get('name', '').strip()
+    person_type = request.POST.get('person_type')
+    if not name or person_type not in ('actor', 'character'):
+        raise ValueError('Name and type are required.')
+    role = request.POST.get('role') or ('Person' if person_type == 'actor' else 'Character')
+    overview = request.POST.get('overview')
+    fields = {'name': name, 'role': role}
+    if person_type == 'actor':
+        fields.update(biography=overview, birthday=request.POST.get('birthday') or None,
+                      deathday=request.POST.get('deathday') or None)
+    else:
+        fields['description'] = overview
+    return person_type, fields
+
+
+def _upload_custom_person_image(files, person_type, identity, upload):
+    extension = os.path.splitext(upload.name)[1].lower()
+    if extension not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
+        raise ValueError('Unsupported file type.')
+    return files.save_upload(f'favorites/{person_type}s/{identity}{extension}', upload)
+
+
 @ensure_csrf_cookie
 @require_POST
 def create_custom_person(request):
     try:
-        name = request.POST.get("name")
-        person_type = request.POST.get("person_type")
-        overview = request.POST.get("overview")
-        image_file = request.FILES.get("image")
-
-        if not name or not person_type:
-            return JsonResponse({"error": "Name and type are required."}, status=400)
-            
-        custom_id = f"custom_{uuid.uuid4().hex}"
-        
-        # Determine position
-        existing_count = FavoritePerson.objects.filter(type=person_type).count()
-        position = existing_count + 1
-        
-        # Prepare fields
-        additional_data = {}
-        
-        # Determine Role
-        role = request.POST.get("role")
-        if not role:
-            role = "Person" if person_type == "actor" else "Character"
-        additional_data["role"] = role
-
-        if person_type == "actor":
-            additional_data["biography"] = overview
-            birthday = request.POST.get("birthday")
-            if birthday:
-                additional_data["birthday"] = birthday
-            deathday = request.POST.get("deathday")
-            if deathday:
-                additional_data["deathday"] = deathday
-        elif person_type == "character":
-            additional_data["description"] = overview
-            
-        image_url = None
-        if image_file:
-            ext = os.path.splitext(image_file.name)[1].lower()
-            if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-                return JsonResponse({"error": "Unsupported file type."}, status=400)
-                
-            timestamp = int(time.time() * 1000)
-            slug_name = slugify(name)
-            base_name = f"{slug_name}_{timestamp}"
-            
-            flat_relative_path = f"favorites/{person_type}s/{base_name}{ext}"
-            sharded_relative_path = get_sharded_path(flat_relative_path)
-            new_path = os.path.join(settings.MEDIA_ROOT, sharded_relative_path)
-            
-            os.makedirs(os.path.dirname(new_path), exist_ok=True)
-            
-            with open(new_path, "wb+") as destination:
-                for chunk in image_file.chunks():
-                    destination.write(chunk)
-                    
-            image_url = f"{settings.MEDIA_URL}{sharded_relative_path}"
-            
-        person = FavoritePerson.objects.create(
-            name=name,
-            type=person_type,
-            person_id=custom_id,
-            source='custom',
-            position=position,
-            image_url=image_url,
-            **additional_data
-        )
-        
-        return JsonResponse({"success": True, "person": {"id": person.id, "name": person.name}})
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        person_type, fields = _custom_person_details(request)
+        custom_id = f'custom_{uuid.uuid4().hex}'
+        with MediaFileBatch() as files:
+            upload = request.FILES.get('image')
+            image_url = _upload_custom_person_image(files, person_type, custom_id, upload) if upload else None
+            with transaction.atomic():
+                position = FavoritePerson.objects.filter(type=person_type).count() + 1
+                person = FavoritePerson.objects.create(
+                    type=person_type, person_id=custom_id, source='custom',
+                    position=position, image_url=image_url, **fields,
+                )
+                files.keep_on_commit(media_paths(image_url))
+        return JsonResponse({'success': True, 'person': {'id': person.pk, 'name': person.name}})
+    except ValueError as error:
+        return JsonResponse({'error': str(error)}, status=400)
+    except (OSError, DatabaseError):
+        return JsonResponse({'error': 'Could not save this person.'}, status=500)
 
 
 @ensure_csrf_cookie
 @require_POST
 def edit_custom_person(request):
+    identity = request.POST.get('person_id')
     try:
-        person_id = request.POST.get("person_id")
-        name = request.POST.get("name")
-        person_type = request.POST.get("person_type")
-        overview = request.POST.get("overview")
-        image_file = request.FILES.get("image")
-
-        if not person_id or not name or not person_type:
-            return JsonResponse({"error": "Missing required fields."}, status=400)
-
-        # Find the FavoritePerson by person_id (the custom_xxx ID)
-        person = favorite_person_queryset(person_type, person_id, request.POST.get('source')).first()
-        if not person:
-            return JsonResponse({"error": "Person not found."}, status=404)
-
-        person.name = name
-        
-        # Update Role
-        role = request.POST.get("role")
-        if role:
-            person.role = role
-        elif not person.role:
-            person.role = "Person" if person_type == "actor" else "Character"
-            
-        if person_type == "actor":
-            person.biography = overview
-            person.birthday = request.POST.get("birthday")
-            person.deathday = request.POST.get("deathday")
-        elif person_type == "character":
-            person.description = overview
-
-        if image_file:
-            ext = os.path.splitext(image_file.name)[1].lower()
-            if ext in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-                if person.image_url and settings.MEDIA_URL in person.image_url:
-                    old_rel_path = person.image_url.split(settings.MEDIA_URL)[-1]
-                    full_old_path = os.path.join(settings.MEDIA_ROOT, old_rel_path)
-                    if os.path.exists(full_old_path):
-                        try:
-                            os.remove(full_old_path)
-                        except OSError:
-                            pass
-
-                timestamp = int(time.time() * 1000)
-                slug_name = slugify(name)
-                base_name = f"{slug_name}_{timestamp}"
-
-                flat_relative_path = f"favorites/{person_type}s/{base_name}{ext}"
-                sharded_relative_path = get_sharded_path(flat_relative_path)
-                new_path = os.path.join(settings.MEDIA_ROOT, sharded_relative_path)
-
-                os.makedirs(os.path.dirname(new_path), exist_ok=True)
-
-                with open(new_path, "wb+") as destination:
-                    for chunk in image_file.chunks():
-                        destination.write(chunk)
-
-                person.image_url = f"{settings.MEDIA_URL}{sharded_relative_path}"
-
-        person.save()
-        return JsonResponse({"success": True})
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        if not identity or not identity.startswith('custom_'):
+            raise ValueError('Choose a custom person or character.')
+        person_type, fields = _custom_person_details(request)
+        query = favorite_person_queryset(person_type, identity, 'custom')
+        with MediaFileBatch() as files:
+            upload = request.FILES.get('image')
+            if upload:
+                fields['image_url'] = _upload_custom_person_image(files, person_type, uuid.uuid4().hex, upload)
+            with transaction.atomic():
+                person = query.select_for_update().first()
+                if person is None:
+                    return JsonResponse({'error': 'Person not found.'}, status=404)
+                if not request.POST.get('role') and person.role:
+                    fields['role'] = person.role
+                previous = media_paths(person.image_url) if upload else set()
+                query.filter(pk=person.pk).update(**fields)
+                if upload:
+                    files.keep_on_commit(media_paths(fields['image_url']))
+                    transaction.on_commit(lambda: remove_replaced_media_files(previous), robust=True)
+        return JsonResponse({'success': True})
+    except ValueError as error:
+        return JsonResponse({'error': str(error)}, status=400)
+    except (OSError, DatabaseError):
+        return JsonResponse({'error': 'Could not save this person.'}, status=500)

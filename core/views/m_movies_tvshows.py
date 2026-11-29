@@ -70,15 +70,14 @@ def tmdb_search(request):
 @require_GET
 @api_errors('tmdb', detail_page=True)
 def tmdb_detail(request, media_type, tmdb_id):
+    from core.services.g_item_save import saved_provider_item
+
     if media_type not in ("movie", "tv"):
         return JsonResponse({"error": "Invalid media type."}, status=400)
 
     item = None
     try:
-        item = MediaItem.objects.get(
-            media_type=media_type, 
-            provider_ids__tmdb=str(tmdb_id)
-        )
+        item = saved_provider_item(media_type, 'tmdb', tmdb_id)
 
         # Handle cast (add is_full_url for image path rendering)
         cast_data = []
@@ -316,13 +315,13 @@ def tmdb_detail(request, media_type, tmdb_id):
 @require_GET
 @api_errors('tmdb', detail_page='tv')
 def tmdb_season_detail(request, tmdb_id, season_number):
+    from core.services.g_item_save import saved_provider_item
+
     # Check if season already exists in database
     season_source_id = f"{tmdb_id}_s{season_number}"
     item = None
     try:
-        item = MediaItem.objects.get(
-            provider_ids__tmdb=str(season_source_id), media_type="tv"
-        )
+        item = saved_provider_item('tv', 'tmdb', season_source_id)
 
         # Format episode data for display
         episodes = item.episodes or []
