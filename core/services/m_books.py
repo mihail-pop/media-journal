@@ -10,10 +10,14 @@ from core.models import MediaItem
 from core.services.g_utils import apply_initial_item_status, download_image
 
 
+OPEN_LIBRARY_TIMEOUT = (5, 150)
+
+
 def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status='planned'):
+    timeout = 60 if prepare_only or http is not None else OPEN_LIBRARY_TIMEOUT
     # Fetch main Work details (Title, Description, Covers)
     detail_url = f"https://openlibrary.org/works/{work_id}.json"
-    detail_response = (ApiClient('openlib', http)).get(detail_url, timeout=60)
+    detail_response = (ApiClient('openlib', http)).get(detail_url, timeout=timeout)
 
     if detail_response.status_code == 429:
         raise Exception("HTTP 429 Too Many Requests: Rate Limit Exceeded")
@@ -29,7 +33,7 @@ def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status=
     search_url = f"https://openlibrary.org/search.json?q=key:/works/{work_id}&fields=author_name,number_of_pages_median"
     
     try:
-        search_response = (ApiClient('openlib', http)).get(search_url, timeout=60)
+        search_response = (ApiClient('openlib', http)).get(search_url, timeout=timeout)
         
         # Catch the 429 Rate Limit here
         if search_response.status_code == 429:
@@ -82,7 +86,7 @@ def save_openlib_item(work_id, *, http=None, prepare_only=False, initial_status=
 
     cache_bust = int(time.time() * 1000)
     local_poster = (
-        download_image(poster_url, f"posters/openlib_{work_id}_{cache_bust}.jpg", timeout=60)
+        download_image(poster_url, f"posters/openlib_{work_id}_{cache_bust}.jpg", timeout=timeout)
         if poster_url
         else ""
     )

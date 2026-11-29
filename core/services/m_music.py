@@ -4,6 +4,7 @@ import time
 import threading
 import logging
 import datetime
+import re
 from random import uniform
 
 import requests
@@ -74,6 +75,12 @@ def fetch_musicbrainz_once(url, *, params):
         if upstream is not None and upstream.status_code in (429, 503):
             raise MusicBrainzBusy(upstream) from error
         raise
+
+
+def musicbrainz_search_terms(query):
+    """Treat the input as words and require each one in the provider search."""
+    words = re.sub(r'[^\w\s]', ' ', query).lower().split()
+    return ' AND '.join(word for word in words if word not in ('and', 'or', 'not'))
 
 
 def check_musicbrainz_status():
@@ -537,7 +544,6 @@ def get_music_extra_info(recording_id, artist_id=None, album_id=None):
     return {"album_tracks": album_tracks, "artist_singles": artist_singles, "album_title": album_title}
 
 def get_musicbrainz_discover(page=1, query="", sort="trending", genre="", year=""):
-    import requests
     results = []
     
     # 1. If pure trending/popular (no search/genre/year), hit ListenBrainz for Sitewide Stats
@@ -584,7 +590,10 @@ def get_musicbrainz_discover(page=1, query="", sort="trending", genre="", year="
         
         q_parts = []
         if query:
-            q_parts.append(query)
+            terms = musicbrainz_search_terms(query)
+            if not terms:
+                return []
+            q_parts.append(terms)
         if genre: 
             q_parts.append(f'tag:"{genre.lower()}"')
         if year: 
@@ -599,29 +608,25 @@ def get_musicbrainz_discover(page=1, query="", sort="trending", genre="", year="
             "offset": offset,
         }
         
-        # Call wait_for_rate_limit() to guarantee Page 2 doesn't trigger a 503 on MusicBrainz
-        wait_for_rate_limit() 
-        
-        resp = ApiClient('musicbrainz', mb_session).get(url, params=params, timeout=10)
-        if resp.status_code == 200:
-            require_api_data(isinstance(resp.json().get('recordings'), list), 'musicbrainz')
-            for rec in resp.json().get("recordings", []):
-                artist = ", ".join([a.get("name", "") for a in rec.get("artist-credit", [])])
-                
-                # Try getting Cover Art ID from the first mapped release
-                poster_url = None
-                releases = rec.get("releases", [])
-                if releases and releases[0].get("id"):
-                    poster_url = f"https://coverartarchive.org/release/{releases[0].get('id')}/front-250"
-                        
-                results.append({
-                    "source": "musicbrainz",
-                    "id": rec.get("id"),
-                    "title": rec.get("title", "Unknown"),
-                    "poster_path": poster_url,
-                    "media_type": "music",
-                    "overview": artist,
-                })
+        data = fetch_musicbrainz_once(url, params=params)
+        require_api_data(isinstance(data, dict) and isinstance(data.get('recordings'), list), 'musicbrainz')
+        for rec in data["recordings"]:
+            artist = ", ".join([a.get("name", "") for a in rec.get("artist-credit", [])])
+
+            # Try getting Cover Art ID from the first mapped release
+            poster_url = None
+            releases = rec.get("releases", [])
+            if releases and releases[0].get("id"):
+                poster_url = f"https://coverartarchive.org/release/{releases[0].get('id')}/front-250"
+
+            results.append({
+                "source": "musicbrainz",
+                "id": rec.get("id"),
+                "title": rec.get("title", "Unknown"),
+                "poster_path": poster_url,
+                "media_type": "music",
+                "overview": artist,
+            })
         return results
     except ApiError:
         raise

@@ -2,13 +2,15 @@ from django.db import transaction
 from core.services.g_api_errors import ApiError, ApiClient, require_api_data
 import time
 import json
+import re
+import unicodedata
 from datetime import datetime
 
 import requests
 from django.http import JsonResponse
 
 from core.models import APIKey, MediaItem
-from core.services.g_utils import apply_initial_item_status, download_image
+from core.services.g_utils import apply_initial_item_status, download_image, normalize_search_text
 from core.services.g_relations import pack_relations
 
 IGDB_ACCESS_TOKEN = None
@@ -204,6 +206,73 @@ def get_igdb_token(*, http=None):
     return IGDB_ACCESS_TOKEN
 
 
+def search_igdb_games(query, headers, *, fields, conditions, limit, offset=0):
+    """Rank title matches and try the canonical slug once on the first page."""
+    where = f"where {' & '.join(conditions)};" if conditions else ''
+    search = f'search {json.dumps(query, ensure_ascii=False)};'
+    if not offset:
+        fields = f'{fields}, slug'
+    search_fields = f'{fields}, alternative_names.name' if not offset else fields
+    body = f'{search} fields {search_fields}; {where} limit {limit};'
+    if offset:
+        body += f' offset {offset};'
+
+    with requests.Session() as session:
+        client = ApiClient('igdb', session)
+
+        def get_games(query_body):
+            response = client.post('https://api.igdb.com/v4/games', headers=headers,
+                                   data=query_body.encode('utf-8'), timeout=(10, 30))
+            games = response.json()
+            require_api_data(
+                isinstance(games, list) and all(isinstance(game, dict) and game.get('id') for game in games),
+                'igdb',
+            )
+            return games
+
+        matches = get_games(body)
+        if offset:
+            return matches
+
+        ascii_query = unicodedata.normalize('NFKD', query).encode('ascii', 'ignore').decode('ascii').lower()
+        query_slug = '-'.join(re.sub(r'[^a-z0-9\s-]', '', ascii_query).split())
+
+        def title_key(title):
+            return re.sub(r'[\W_]+', ' ', normalize_search_text(title)).strip()
+
+        query_title = title_key(query)
+
+        def rank(game):
+            name = title_key(game.get('name'))
+            if (query_slug and game.get('slug') == query_slug) or (query_title and name == query_title):
+                return 0
+            aliases = game.get('alternative_names') or []
+            if query_title and any(title_key(alias.get('name')) == query_title for alias in aliases):
+                return 1
+            if query_title and name.startswith(query_title):
+                return 2
+            if query_title and query_title in name:
+                return 3
+            return 4
+
+        ranked = [(rank(game), game) for game in matches]
+        # An expansion can match the prefix even when the base game is missing.
+        if len(query_slug) > 2 and not any(priority <= 1 for priority, _ in ranked):
+            slug_condition = ' & '.join([f'slug = "{query_slug}"', *conditions])
+            try:
+                direct_matches = get_games(f'fields {fields}; where {slug_condition}; limit 1;')
+            except ApiError:
+                if not ranked:
+                    raise
+            else:
+                ranked.extend((0, game) for game in direct_matches)
+
+    unique_games = {}
+    for _, game in sorted(ranked, key=lambda entry: entry[0]):
+        unique_games.setdefault(str(game['id']), game)
+    return list(unique_games.values())
+
+
 def get_igdb_discover(
     page, query="", sort="rating", genre="", platform="", year="", free_to_play=False, allow_adult=True
 ):
@@ -226,13 +295,7 @@ def get_igdb_discover(
     fields_to_request = "id, name, cover.url, summary, rating, genres.name, first_release_date, artworks.url, screenshots.url, hypes"
 
     adult_conditions = [] if allow_adult else ['(themes = null | themes != (42))']
-    if query:
-        conditions = list(adult_conditions)
-        if free_to_play:
-            conditions.append('keywords.slug = "free-to-play"')
-        where_clause = f"where {' & '.join(conditions)};" if conditions else ""
-        data = f'search {json.dumps(query)}; fields {fields_to_request}; {where_clause} limit 20; offset {offset};'
-    else:
+    if not query:
         if sort == 'hypes':
             current_time = int(time.time())
             conditions = [
@@ -274,17 +337,23 @@ def get_igdb_discover(
         data = f"fields {fields_to_request}; where {where_clause}; {sort_clause}; limit 20; offset {offset};"
 
     try:
-        response = ApiClient('igdb').post(
-            "https://api.igdb.com/v4/games", headers=headers, data=data.encode('utf-8')
-        )
-        if response.status_code == 429:
-            raise Exception("HTTP 429 Too Many Requests: Rate Limit Exceeded")
-        elif response.status_code != 200:
-            print(f"IGDB API Error: {response.status_code} - {response.text}")
-            return list()
-
-        results_raw = response.json()
-        require_api_data(isinstance(results_raw, list), 'igdb')
+        if query:
+            conditions = list(adult_conditions)
+            if free_to_play:
+                conditions.append('keywords.slug = "free-to-play"')
+            results_raw = search_igdb_games(query, headers, fields=fields_to_request,
+                                            conditions=conditions, limit=20, offset=offset)
+        else:
+            response = ApiClient('igdb').post(
+                "https://api.igdb.com/v4/games", headers=headers, data=data.encode('utf-8')
+            )
+            if response.status_code == 429:
+                raise Exception("HTTP 429 Too Many Requests: Rate Limit Exceeded")
+            elif response.status_code != 200:
+                print(f"IGDB API Error: {response.status_code} - {response.text}")
+                return list()
+            results_raw = response.json()
+            require_api_data(isinstance(results_raw, list), 'igdb')
         results = []
 
         for item in results_raw:

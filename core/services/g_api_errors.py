@@ -21,12 +21,13 @@ class ApiError(Exception):
         name = PROVIDER_NAMES.get(self.provider, 'the API')
         self.message = {
             'busy': f'{name} is busy. Check API status.',
+            'timeout': f'{name} took too long to respond.',
             'rate_limited': f'{name} rate limit reached. Check API status.',
             'missing_key': f'Add your {name} API credentials in Settings.',
             'invalid_key': f'Check your {name} API credentials in Settings.',
             'not_found': f'This item could not be found on {name}.',
         }.get(code, f"Couldn’t load data from {name}. Check API status.")
-        self.status = {'rate_limited': 429, 'missing_key': 503, 'invalid_key': 503,
+        self.status = {'rate_limited': 429, 'missing_key': 503, 'invalid_key': 503, 'timeout': 504,
                        'not_found': 404}.get(code, 503)
         super().__init__(self.message)
 
@@ -62,6 +63,11 @@ def as_api_error(error, provider):
     response = getattr(error, 'response', None)
     status = getattr(response, 'status_code', None)
     message = str(error).lower()
+    if provider == 'openlib' and (
+        isinstance(error, requests.Timeout)
+        or (isinstance(error, requests.ConnectionError) and 'read timed out' in message)
+    ):
+        return ApiError(provider, 'timeout')
     if status == 429 or '429' in message or 'rate limit' in message or 'too many requests' in message:
         return ApiError(provider, 'rate_limited')
     if status in (401, 403) or 'invalid key' in message or 'authorization failed' in message:

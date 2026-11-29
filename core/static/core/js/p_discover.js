@@ -4,11 +4,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const initialTypeBtn = document.querySelector('.type-btn.active');
   let currentType = initialTypeBtn ? initialTypeBtn.dataset.type : 'movie';
   let isLoading = false;
+  let loadController = null;
   let hasMorePages = true;
   let failedPage = null;
   const apiErrorBox = document.getElementById('discover-api-error');
   let pageCache = new Map();
-  const renderedTmdbItems = new Set();
+  const renderedItems = new Set();
   const cardStates = new WeakMap();
   
   const cardGrid = document.getElementById('card-view');
@@ -58,9 +59,8 @@ document.addEventListener('DOMContentLoaded', () => {
     return filters;
   }
 
-  function updateURL() {
+  function updateURL(filters) {
     const params = new URLSearchParams();
-    const filters = getActiveFilters();
     
     Object.keys(filters).forEach(key => {
       if (filters[key] && key !== 'page') {
@@ -336,56 +336,67 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
   
-  async function loadContent(reset = false) {
-    if (isLoading) return;
-    
+  async function runLoad(load) {
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
     isLoading = true;
-    
-    
-    if (reset) {
-      failedPage = null;
-      apiErrorBox.hidden = true;
-      currentPage = 1;
-      cardGrid.innerHTML = '';
-      hasMorePages = true;
-      pageCache.clear(); // Clear cache on filter change
-      renderedTmdbItems.clear();
-      
-      // Load 2 pages initially
-      await loadPage(1);
-      if (failedPage === null) currentPage = 2;
-      if (hasMorePages && failedPage === null) {
-        await loadPage(2);
-        if (failedPage === null) currentPage = 3;
+    try {
+      await load(controller.signal);
+    } finally {
+      if (loadController === controller) {
+        loadController = null;
+        isLoading = false;
       }
-    } else {
-      // Load single page for subsequent loads
-      await loadPage(currentPage);
-      if (failedPage === null) currentPage++;
     }
-    
-    updateURL();
-    
+  }
+
+  async function loadNextPage(filters, signal) {
+    await loadPage(currentPage, filters, signal);
+    if (!signal.aborted && failedPage === null) currentPage++;
+  }
+
+  async function loadUntilCards(filters, signal) {
     // Continue over fully filtered pages when there are no cards to scroll yet.
-    while (hasMorePages && cardGrid.children.length === 0) {
-      await loadPage(currentPage);
-      if (failedPage === null) currentPage++;
+    while (!signal.aborted && hasMorePages && cardGrid.children.length === 0) {
+      await loadNextPage(filters, signal);
     }
+  }
 
-    isLoading = false;
-    
+  async function loadContent(reset = false) {
+    if (isLoading && !reset) return;
+    const filters = getActiveFilters();
+    await runLoad(async signal => {
+      if (reset) {
+        failedPage = null;
+        apiErrorBox.hidden = true;
+        currentPage = 1;
+        cardGrid.innerHTML = '';
+        hasMorePages = true;
+        pageCache.clear();
+        renderedItems.clear();
+      }
 
+      await loadNextPage(filters, signal);
+      if (reset && hasMorePages && failedPage === null && !signal.aborted) {
+        await loadNextPage(filters, signal);
+      }
+      if (signal.aborted) return;
+      updateURL(filters);
+      await loadUntilCards(filters, signal);
+    });
   }
   
   function appendDiscoverResults(items) {
     items.forEach(item => {
-      // TMDB pages can overlap; keep each movie or show visible only once.
+      // The IGDB slug match can reappear on a later page of the normal search.
+      const dedupeResult = item.source === 'tmdb' || item.source === 'igdb';
       const key = `${item.media_type}:${item.id}`;
-      if (item.source === 'tmdb' && renderedTmdbItems.has(key)) return;
+      if (dedupeResult && renderedItems.has(key)) return;
 
       const card = createCard(item);
       cardGrid.appendChild(card);
-      if (item.source === 'tmdb') renderedTmdbItems.add(key);
+      if (dedupeResult) renderedItems.add(key);
     });
   }
 
@@ -395,10 +406,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return data.results.length > 0;
   }
 
-  async function loadPage(page) {
+  async function loadPage(page, activeFilters, signal) {
     apiErrorBox.hidden = true;
     failedPage = null;
-    const filters = { ...getActiveFilters(), page };
+    const filters = { ...activeFilters, page };
     const cacheKey = JSON.stringify(filters);
     
     // Check cache first
@@ -409,11 +420,16 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     
-    const params = new URLSearchParams(filters);
+    const url = `/discover/api/?${new URLSearchParams(filters)}`;
+    const isMusic = filters.type === 'music';
+    let notification;
     
     try {
-      const response = await fetch(`/discover/api/?${params}`);
-      const data = await ApiFeedback.readResponse(response, currentType);
+      const response = isMusic
+        ? await MusicBrainzRetry.fetch(url, { signal }, message => { notification ??= ApiFeedback.progress(message); })
+        : await fetch(url, { signal });
+      const data = await ApiFeedback.readResponse(response, filters.type);
+      if (signal.aborted) return;
       
       // Cache the data
       pageCache.set(cacheKey, data);
@@ -423,22 +439,22 @@ document.addEventListener('DOMContentLoaded', () => {
       hasMorePages = hasMoreResults(data);
       
     } catch (error) {
+      if (signal.aborted) return;
       failedPage = page;
       hasMorePages = false;
       apiErrorBox.hidden = false;
-      ApiFeedback.render(apiErrorBox, error, currentType, { retry: async () => {
+      ApiFeedback.render(apiErrorBox, error, filters.type, { retryFirst: isMusic, retry: async () => {
         if (isLoading || failedPage === null) return;
-        const retryPage = failedPage;
-        isLoading = true;
-        try {
-          await loadPage(retryPage);
-          if (failedPage === null) {
-            currentPage = retryPage + 1;
-            updateURL();
-          }
-        } finally { isLoading = false; }
-        if (failedPage === null && hasMorePages && cardGrid.children.length === 0) await loadContent(false);
+        await runLoad(async retrySignal => {
+          currentPage = failedPage;
+          await loadNextPage(activeFilters, retrySignal);
+          if (retrySignal.aborted || failedPage !== null) return;
+          updateURL(activeFilters);
+          await loadUntilCards(activeFilters, retrySignal);
+        });
       } });
+    } finally {
+      notification?.remove();
     }
   }
   
@@ -692,7 +708,9 @@ document.addEventListener('DOMContentLoaded', () => {
       cardGrid.querySelectorAll('.card').forEach(card => {
         const btn = card.querySelector('.add-to-list-btn');
         const itemData = JSON.parse(decodeURIComponent(btn.dataset.item));
-        if (itemData.source === 'tmdb') renderedTmdbItems.add(`${itemData.media_type}:${itemData.id}`);
+        if (itemData.source === 'tmdb' || itemData.source === 'igdb') {
+          renderedItems.add(`${itemData.media_type}:${itemData.id}`);
+        }
         bindCard(card, itemData, false);
       });
       refreshReturnedCards();
@@ -701,17 +719,14 @@ document.addEventListener('DOMContentLoaded', () => {
     } else if (currentPage > 1) {
       cardGrid.innerHTML = '';
       hasMorePages = true;
-      isLoading = true;
-      
       const targetPage = currentPage;
+      const filters = getActiveFilters();
       currentPage = 1;
-      for (let i = 1; i <= targetPage; i++) {
-        await loadPage(i);
-        if (failedPage !== null) break;
-        currentPage = i + 1;
-      }
-      
-      isLoading = false;
+      await runLoad(async signal => {
+        while (currentPage <= targetPage && failedPage === null && !signal.aborted) {
+          await loadNextPage(filters, signal);
+        }
+      });
     } else {
       loadContent(true);
     }

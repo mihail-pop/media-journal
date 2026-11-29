@@ -1,4 +1,4 @@
-from core.services.g_api_errors import api_errors, provider_for_request
+from core.services.g_api_errors import MusicBrainzBusy, api_errors, provider_for_request
 import logging
 from datetime import date, datetime, timedelta
 
@@ -1501,6 +1501,8 @@ def discover_api(request):
             results = []
 
         return JsonResponse({"results": results})
+    except MusicBrainzBusy:
+        raise
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 

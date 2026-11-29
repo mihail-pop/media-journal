@@ -1,6 +1,5 @@
 from core.services.g_api_errors import api_errors, require_api_data
 import datetime
-import re
 
 import requests
 from django.apps import apps
@@ -10,7 +9,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import MediaItem
-from core.services.m_music import fetch_musicbrainz_once, fetch_musicbrainz_recording
+from core.services.m_music import fetch_musicbrainz_once, fetch_musicbrainz_recording, musicbrainz_search_terms
 
 
 @ensure_csrf_cookie
@@ -22,16 +21,7 @@ def musicbrainz_search(request):
     if not raw_query:
         return JsonResponse({"error": "Query parameter 'q' is required."}, status=400)
 
-    # Remove ALL punctuation (commas, hyphens, brackets, etc.)
-    # Keeps only alphanumeric characters and spaces. Completely bulletproofs the Lucene search.
-    safe_query = re.sub(r'[^\w\s]', ' ', raw_query)
-    
-    # Convert to lowercase and remove manual AND/OR to prevent syntax crashes
-    words = [w.lower() for w in safe_query.split() if w.lower() not in ['and', 'or', 'not']]
-    
-    # Force ALL words to be present in the result by joining with AND
-    # Example: "naughty boy la la la" -> "naughty AND boy AND la AND la AND la"
-    lucene_query = " AND ".join(words)
+    lucene_query = musicbrainz_search_terms(raw_query)
 
     if not lucene_query:
         return JsonResponse({"error": "Invalid search query."}, status=400)

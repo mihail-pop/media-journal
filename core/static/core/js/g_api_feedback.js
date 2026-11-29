@@ -28,7 +28,7 @@
     return data;
   }
 
-  function render(container, error, provider, { retry, compact = false, retryFirst = false } = {}) {
+  function render(container, error, provider, { retry, cancel, compact = false, retryFirst = false } = {}) {
     const data = payload(error, provider);
     const box = document.createElement('div');
     box.className = 'api-feedback' + (compact ? ' api-feedback-compact' : '');
@@ -43,11 +43,12 @@
       link.textContent = credentials ? 'API credentials' : 'Check API status';
       box.appendChild(link);
     }
-    if (retry) {
+    const action = cancel || retry;
+    if (action) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = 'Retry';
-      button.addEventListener('click', () => retry());
+      button.textContent = cancel ? 'Cancel' : 'Retry';
+      button.addEventListener('click', () => action());
       if (retryFirst) text.after(button);
       else box.appendChild(button);
     }
@@ -62,6 +63,11 @@
     container.textContent = message;
     (document.fullscreenElement || document.body).appendChild(container);
     return container;
+  }
+
+  function openLibraryWait(onWait) {
+    const timer = setTimeout(() => onWait('Open Library is taking longer than usual…'), 3000);
+    return () => clearTimeout(timer);
   }
 
   function notify(error, provider, { retry, retryFirst = false } = {}) {
@@ -82,5 +88,42 @@
     return container;
   }
 
-  window.ApiFeedback = { payload, readResponse, render, notify, progress };
+  window.ApiFeedback = { payload, readResponse, render, notify, progress, openLibraryWait };
+
+  let stopBookNavigation;
+  function watchBookNavigation(href, signal) {
+    stopBookNavigation?.();
+    const url = new URL(href, location.href);
+    if (url.origin !== location.origin || !/^\/openlib\/book\/[^/]+\/?$/.test(url.pathname)
+        || url.searchParams.get('after_delete') === '1' || signal?.aborted) return;
+
+    // The current page can show feedback while the browser waits for the next document.
+    let notice;
+    const stopWaiting = openLibraryWait(message => { notice = progress(message); });
+    const cleanup = () => {
+      stopWaiting();
+      notice?.remove();
+      signal?.removeEventListener('abort', cleanup);
+      stopBookNavigation = null;
+    };
+    stopBookNavigation = cleanup;
+    signal?.addEventListener('abort', cleanup, { once: true });
+  }
+
+  window.addEventListener('pagehide', () => stopBookNavigation?.());
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', event => {
+      if (event.hashChange || event.downloadRequest !== null || event.formData) return;
+      watchBookNavigation(event.destination.url, event.signal);
+    });
+  } else {
+    document.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
+          || event.shiftKey || event.altKey) return;
+      const link = event.target.closest?.('a[href]');
+      if (!link || !['', '_self'].includes(link.target) || link.hasAttribute('download')
+          || link.getAttribute('href').startsWith('#')) return;
+      watchBookNavigation(link.href);
+    });
+  }
 })();

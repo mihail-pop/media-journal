@@ -68,8 +68,12 @@ document.addEventListener('DOMContentLoaded', () => {
     buttons.forEach(button => { button.disabled = true; });
     const provider = addButton.dataset.source || 'tmdb';
     const isMusic = provider === 'musicbrainz';
-    const notification = isMusic ? ApiFeedback.progress('Adding to your list...')
+    const isBook = provider === 'openlib';
+    const notification = isMusic || isBook ? ApiFeedback.progress('Adding to your list...')
       : showNotification('Adding to your list...', 'warning');
+    const stopWaiting = isBook ? ApiFeedback.openLibraryWait(message => {
+      notification.textContent = message;
+    }) : null;
     const data = addButton.id === 'add-season-to-list-button' ? {
       tmdb_id: Number(addButton.dataset.tmdbId),
       season_number: Number(addButton.dataset.seasonNumber),
@@ -105,7 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
       saving = false;
       buttons.forEach(button => { button.disabled = false; });
       notification?.remove();
+      if (isBook && error.apiError?.error_code === 'timeout') retry = () => addItem(status);
       if (error.name !== 'AbortError') ApiFeedback.notify(error, provider, { retry, retryFirst: true });
+    } finally {
+      stopWaiting?.();
     }
   }
 

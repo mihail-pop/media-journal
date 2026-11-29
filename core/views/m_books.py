@@ -12,18 +12,20 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import MediaItem
+from core.services.m_books import OPEN_LIBRARY_TIMEOUT
 
 
 def _openlib_json(url, *, params=None, deadline=None, optional=False):
     # Normal browsing allows slow Open Library responses. After deletion, all
     # required/optional calls share one shorter navigation budget.
-    timeout = 60
+    timeout = OPEN_LIBRARY_TIMEOUT
     if deadline is not None:
         # Leave time to render an already fetched Work before the browser's
         # post-delete guard expires; optional metadata must not consume it all.
-        timeout = min(timeout, deadline - time.monotonic() - (3 if optional else 0))
-        if timeout <= 0:
+        remaining = deadline - time.monotonic() - (3 if optional else 0)
+        if remaining <= 0:
             raise requests.Timeout("Open Library detail navigation timed out.")
+        timeout = (min(timeout[0], remaining), min(timeout[1], remaining))
     options = {"timeout": timeout}
     if params is not None:
         options["params"] = params

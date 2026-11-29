@@ -181,11 +181,15 @@ document.addEventListener("DOMContentLoaded", () => {
     overlaySearchInput.focus();
   });
 
-  function showSearchMessage(message) {
+  function showSearchMessage(message, cancel) {
     const text = document.createElement('div');
     text.className = 'search-message';
-    text.setAttribute('role', 'status');
-    text.textContent = message;
+    if (cancel) {
+      ApiFeedback.render(text, { error: message }, 'book', { compact: true, cancel });
+    } else {
+      text.setAttribute('role', 'status');
+      text.textContent = message;
+    }
     resultsContainer.replaceChildren(text);
   }
 
@@ -200,6 +204,14 @@ document.addEventListener("DOMContentLoaded", () => {
     searchController = new AbortController();
     const { signal } = searchController;
     resultsContainer.querySelector('.search-error')?.remove();
+    const stopWaiting = type === 'book' ? ApiFeedback.openLibraryWait(message => {
+      if (signal.aborted) return;
+      showSearchMessage(message, () => {
+        cancelSearch();
+        resultsContainer.replaceChildren();
+        overlaySearchInput.focus();
+      });
+    }) : null;
     try {
       const params = new URLSearchParams({ q: query, type });
       const url = `${apiEndpoints[type]}?${params}`;
@@ -271,6 +283,8 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       resultsContainer.replaceChildren(message);
       console.error('Search error:', error);
+    } finally {
+      stopWaiting?.();
     }
   }
 
