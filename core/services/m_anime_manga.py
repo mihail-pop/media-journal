@@ -7,6 +7,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 
 from core.models import MediaItem
+from core.services.g_background_updates import update_background_metadata
 from core.services.g_runtimes import positive_runtime
 from core.services.g_utils import apply_initial_item_status, download_image
 from core.services.g_relations import pack_relations
@@ -589,28 +590,25 @@ def update_anilist_anime_manga(item: MediaItem):
     m_id = item.provider_ids.get("mal")
     
     if (a_id and str(a_id).startswith("custom_")) or (m_id and str(m_id).startswith("custom_")):
-        item.last_updated = timezone.now()
-        item.save()
+        update_background_metadata(item, last_updated=timezone.now())
         return
 
     try:
         anilist_data = fetch_anilist_data(item.media_type, anilist_id=a_id, mal_id=m_id)
         
-        # Heal IDs and source if they were missing/old
-        item.provider_ids["anilist"] = str(anilist_data["anilist_id"])
+        # Prepare healed IDs without changing the snapshot used by the save guard.
+        provider_ids = dict(item.provider_ids)
+        provider_ids["anilist"] = str(anilist_data["anilist_id"])
         if anilist_data["mal_id"]:
-            item.provider_ids["mal"] = str(anilist_data["mal_id"])
-        item.source = "anilist"
+            provider_ids["mal"] = str(anilist_data["mal_id"])
         
     except (requests.exceptions.RequestException, ApiError) as e:
         print(f"[AniList Update] Network error for {item.title}: {e}")
-        item.last_updated = timezone.now()  # Prevent retry storm
-        item.save()
+        update_background_metadata(item, last_updated=timezone.now())
         return
     except Exception as e:
         print(f"[AniList Update] Unexpected error for {item.title}: {e}")
-        item.last_updated = timezone.now()
-        item.save()
+        update_background_metadata(item, last_updated=timezone.now())
         return
 
     existing = item.related_entries
@@ -652,16 +650,19 @@ def update_anilist_anime_manga(item: MediaItem):
             }
         )
 
+    updates = {
+        'provider_ids': provider_ids,
+        'source': 'anilist',
+        'related_titles': pack_relations(existing + new_sequels, anilist_data.get('has_extra_relations')),
+        'last_updated': timezone.now(),
+    }
     if new_sequels:
+        updates['notification'] = True
+    if item.media_type == "anime" and anilist_data.get("episode_runtime"):
+        updates['episode_runtime'] = anilist_data["episode_runtime"]
+
+    saved = update_background_metadata(item, **updates)
+    if saved and new_sequels:
         print(
             f"[AniList Update] Found {len(new_sequels)} new sequel(s) for {item.title}"
         )
-        item.notification = True
-
-    item.related_titles = pack_relations(existing + new_sequels, anilist_data.get('has_extra_relations'))
-
-    if item.media_type == "anime" and anilist_data.get("episode_runtime"):
-        item.episode_runtime = anilist_data["episode_runtime"]
-
-    item.last_updated = timezone.now()
-    item.save()

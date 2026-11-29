@@ -9,6 +9,7 @@ from requests.exceptions import RequestException
 from datetime import datetime
 
 from core.models import APIKey, MediaItem
+from core.services.g_background_updates import update_background_metadata
 from core.services.g_runtimes import tmdb_episode_runtime, tmdb_season_runtime
 from core.services.g_utils import apply_initial_item_status, download_image
 
@@ -576,8 +577,7 @@ def update_tmdb_seasons(media_item):
 
     tmdb_id = str(media_item.provider_ids.get("tmdb", ""))
     if tmdb_id.startswith("custom_"):
-        media_item.last_updated = timezone.now()
-        media_item.save()
+        update_background_metadata(media_item, last_updated=timezone.now())
         return False
 
     try:
@@ -595,18 +595,14 @@ def update_tmdb_seasons(media_item):
         data = response.json()
     except (RequestException, ApiError) as e:
         print(f"TMDB update skipped for {media_item.title} — no connection or error: {e}")
-        media_item.last_updated = timezone.now()
-        media_item.save()
+        update_background_metadata(media_item, last_updated=timezone.now())
         return False
     except Exception as e:
         print(f"Unexpected error while updating {media_item.title}: {e}")
-        media_item.last_updated = timezone.now()
-        media_item.save()
+        update_background_metadata(media_item, last_updated=timezone.now())
         return False
 
     episode_runtime = tmdb_episode_runtime(data)
-    if episode_runtime is not None:
-        media_item.episode_runtime = episode_runtime
 
     fetched_seasons = data.get("seasons", [])
 
@@ -641,15 +637,16 @@ def update_tmdb_seasons(media_item):
             }
         )
 
+    updates = {'last_updated': timezone.now()}
+    if episode_runtime is not None:
+        updates['episode_runtime'] = episode_runtime
     if new_seasons:
-        media_item.seasons = existing_seasons + new_seasons
-        media_item.notification = True
-        media_item.last_updated = timezone.now()
-        media_item.save()
+        updates['seasons'] = existing_seasons + new_seasons
+        updates['notification'] = True
+
+    saved = update_background_metadata(media_item, **updates)
+    if saved and new_seasons:
         print(f"[TMDB] Updated: {media_item.title} – {len(new_seasons)} new season(s).")
         return True
 
-    # No new seasons
-    media_item.last_updated = timezone.now()
-    media_item.save()
     return False
