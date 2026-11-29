@@ -1,6 +1,7 @@
 from django.db import transaction
-from core.services.g_api_errors import ApiError, ApiClient, require_api_data
+from core.services.g_api_errors import ApiError, ApiClient, MusicBrainzBusy, require_api_data
 import time
+import threading
 import logging
 import datetime
 
@@ -15,7 +16,8 @@ from core.context_processors import version_context
 
 logger = logging.getLogger(__name__)
 
-last_request_time = 0
+last_request_time = None
+_rate_limit_lock = threading.Lock()
 
 def get_mb_session():
     session = requests.Session()
@@ -50,55 +52,48 @@ def wait_for_rate_limit():
     Ensures that at least one second has passed since the last API call for all the musicbrainz functions.
     """
     global last_request_time
-    elapsed = time.time() - last_request_time
-    if elapsed < 1:
-        time.sleep(1 - elapsed)
-    last_request_time = time.time()
+    with _rate_limit_lock:
+        if last_request_time is not None:
+            remaining = 1 - (time.monotonic() - last_request_time)
+            if remaining > 0:
+                time.sleep(remaining)
+        last_request_time = time.monotonic()
 
 
-def save_musicbrainz_item(recording_id, *, http=None, prepare_only=False, initial_status='planned'):
+def fetch_musicbrainz_once(url, *, params):
+    """Make one paced request and let the browser schedule any retry."""
     wait_for_rate_limit()
+    try:
+        return ApiClient('musicbrainz').get(
+            url, params=params, headers={'User-Agent': mb_session.headers['User-Agent']}, timeout=10,
+        ).json()
+    except ApiError as error:
+        upstream = getattr(error.__cause__, 'response', None)
+        if upstream is not None and upstream.status_code in (429, 503):
+            raise MusicBrainzBusy(upstream) from error
+        raise
 
-    # Get recording details
+
+def fetch_musicbrainz_recording(recording_id, *, http=None):
     recording_url = f"https://musicbrainz.org/ws/2/recording/{recording_id}"
     recording_params = {
         "inc": "artists+releases+release-groups+isrcs+tags",
         "fmt": "json",
     }
 
-    try:
-        # Use our smart mb_session which will retry on 503/429
-        recording_response = (ApiClient('musicbrainz', http or mb_session)).get(
-            recording_url, params=recording_params, timeout=10
-        )
-        recording_response.raise_for_status()
-
-    except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 503:
-            return JsonResponse(
-                {
-                    "error": "Most likely MusicBrainz api rate limit error. Please try again in a moment."
-                },
-                status=503,
-            )
-        else:
-            return JsonResponse(
-                {
-                    "error": f"Failed to fetch details from MusicBrainz (Error {e.response.status_code})."
-                },
-                status=e.response.status_code,
-            )
-
-    except requests.exceptions.RequestException:
-        return JsonResponse(
-            {
-                "error": "Failed to connect to MusicBrainz. Please check your network connection."
-            },
-            status=500,
-        )
-
-    recording_data = recording_response.json()
+    if http is None:
+        recording_data = fetch_musicbrainz_once(recording_url, params=recording_params)
+    else:
+        wait_for_rate_limit()
+        recording_data = ApiClient('musicbrainz', http).get(recording_url, params=recording_params, timeout=10).json()
     require_api_data(isinstance(recording_data, dict) and recording_data.get('id') and recording_data.get('title'), 'musicbrainz')
+    return recording_data
+
+
+def save_musicbrainz_item(recording_id, *, http=None, prepare_only=False, initial_status='planned'):
+    if prepare_only and http is None:
+        http = mb_session
+    recording_data = fetch_musicbrainz_recording(recording_id, http=http)
 
     # Get title and artist
     title = recording_data.get("title", "Untitled")

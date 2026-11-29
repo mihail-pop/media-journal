@@ -184,6 +184,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function showSearchMessage(message) {
     const text = document.createElement('div');
     text.className = 'search-message';
+    text.setAttribute('role', 'status');
     text.textContent = message;
     resultsContainer.replaceChildren(text);
   }
@@ -197,9 +198,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const type = selectedType;
     const revision = searchRevision;
     searchController = new AbortController();
+    const { signal } = searchController;
+    resultsContainer.querySelector('.search-error')?.remove();
     try {
       const params = new URLSearchParams({ q: query, type });
-      const response = await fetch(`${apiEndpoints[type]}?${params}`, { signal: searchController.signal });
+      const url = `${apiEndpoints[type]}?${params}`;
+      const response = type === 'music'
+        ? await MusicBrainzRetry.fetch(url, { signal }, showSearchMessage)
+        : await fetch(url, { signal });
       const data = await ApiFeedback.readResponse(response, type);
       if (revision !== searchRevision) return;
       // Person/character searches return a list; media searches wrap it in results.
@@ -253,7 +259,17 @@ document.addEventListener("DOMContentLoaded", () => {
       updateSearchResultsSize();
     } catch (error) {
       if (error.name === 'AbortError' || revision !== searchRevision) return;
-      ApiFeedback.render(resultsContainer, error, type);
+      const message = document.createElement('div');
+      message.className = 'search-message search-error';
+      ApiFeedback.render(message, error, type, {
+        compact: true,
+        retryFirst: true,
+        retry: () => {
+          overlaySearchInput.focus();
+          return doSearch(query);
+        },
+      });
+      resultsContainer.replaceChildren(message);
       console.error('Search error:', error);
     }
   }

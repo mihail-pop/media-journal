@@ -20,6 +20,7 @@ class ApiError(Exception):
         self.code = code
         name = PROVIDER_NAMES.get(self.provider, 'the API')
         self.message = {
+            'busy': f'{name} is busy. Check API status.',
             'rate_limited': f'{name} rate limit reached. Check API status.',
             'missing_key': f'Add your {name} API credentials in Settings.',
             'invalid_key': f'Check your {name} API credentials in Settings.',
@@ -32,6 +33,14 @@ class ApiError(Exception):
     def payload(self):
         return {'success': False, 'error': self.message, 'provider': self.provider,
                 'error_code': self.code, 'api_status_url': API_STATUS_URL}
+
+
+class MusicBrainzBusy(ApiError):
+    """MusicBrainz refused an interactive request before any local write."""
+
+    def __init__(self, response):
+        super().__init__('musicbrainz', 'rate_limited' if response.status_code == 429 else 'busy')
+        self.retry_after = response.headers.get('Retry-After') or '2'
 
 
 def provider_for_request(request, *args, **kwargs):
@@ -124,6 +133,7 @@ def api_errors(provider=None, *, detail_page=False):
                 return response
             except (ApiError, requests.RequestException, APIKey.DoesNotExist) as error:
                 failure = ApiError(source, 'missing_key') if isinstance(error, APIKey.DoesNotExist) else as_api_error(error, source)
+                retry_after = failure.retry_after if isinstance(failure, MusicBrainzBusy) else None
                 if detail_page:
                     media_type = (detail_page if isinstance(detail_page, str) else kwargs.get('media_type')) or {
                         'tmdb': 'movie', 'anilist': 'anime', 'igdb': 'game',
@@ -132,12 +142,19 @@ def api_errors(provider=None, *, detail_page=False):
                     list_url = {'movie': '/movies/', 'tv': '/tvshows/', 'anime': '/anime/',
                                 'manga': '/manga/', 'game': '/games/', 'book': '/books/',
                                 'music': '/music/', 'person': '/favorites/'}.get(media_type, '/')
-                    return render(request, 'core/g_api_unavailable.html', {
+                    response = render(request, 'core/g_api_unavailable.html', {
                         'api_error': failure.payload(), 'list_url': list_url,
                         'api_error_text': failure.message.removesuffix(' Check API status.'),
+                        'musicbrainz_retry_after': retry_after,
                         'page_type': media_type,
                         'theme_mode': AppSettings.objects.values_list('theme_mode', flat=True).first() or 'dark',
                     }, status=failure.status)
-                return JsonResponse(failure.payload(), status=failure.status)
+                else:
+                    response = JsonResponse(failure.payload(), status=failure.status)
+                if retry_after is not None:
+                    response['Retry-After'] = retry_after
+                    response['X-Media-Journal-Retry'] = 'musicbrainz'
+                    response['Cache-Control'] = 'no-store'
+                return response
         return wrapped
     return decorate

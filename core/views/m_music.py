@@ -1,5 +1,4 @@
-from core.services.g_api_errors import ApiError, ApiClient, api_errors
-import logging
+from core.services.g_api_errors import api_errors, require_api_data
 import datetime
 import re
 
@@ -11,16 +10,13 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
 from core.models import MediaItem
-from core.services.m_music import wait_for_rate_limit, mb_session
-
-logger = logging.getLogger(__name__)
+from core.services.m_music import fetch_musicbrainz_once, fetch_musicbrainz_recording
 
 
 @ensure_csrf_cookie
 @require_GET
 @api_errors('musicbrainz')
 def musicbrainz_search(request):
-    wait_for_rate_limit()
     raw_query = request.GET.get("q", "").strip()
 
     if not raw_query:
@@ -41,43 +37,11 @@ def musicbrainz_search(request):
         return JsonResponse({"error": "Invalid search query."}, status=400)
 
     # 1. Fetch data from MusicBrainz
-    try:
-        url = "https://musicbrainz.org/ws/2/recording"
-        params = {"query": lucene_query, "limit": 20, "fmt": "json"}
-
-        # Uses the smart mb_session from services that has retries and correct User-Agent
-        response = ApiClient('musicbrainz', mb_session).get(url, params=params, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-
-    except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 503:
-            return JsonResponse(
-                {
-                    "error": "Most likely MusicBrainz API rate limit error. Please try again in a moment."
-                },
-                status=503,
-            )
-        return JsonResponse(
-            {
-                "error": f"Failed to fetch from MusicBrainz (Error {e.response.status_code})."
-            },
-            status=e.response.status_code,
-        )
-
-    except requests.exceptions.RequestException:
-        return JsonResponse(
-            {
-                "error": "Failed to connect to MusicBrainz. Please check your network connection."
-            },
-            status=500,
-        )
-
-    except ApiError:
-        raise
-    except Exception as e:
-        logger.error(f"MusicBrainz search error: {str(e)}")
-        return JsonResponse({"error": f"Search failed: {str(e)}"}, status=500)
+    data = fetch_musicbrainz_once(
+        'https://musicbrainz.org/ws/2/recording',
+        params={"query": lucene_query, "limit": 20, "fmt": "json"},
+    )
+    require_api_data(isinstance(data, dict), 'musicbrainz')
 
     # 2. Process recordings into entries
     entries = []
@@ -237,47 +201,7 @@ def musicbrainz_detail(request, recording_id):
     except MediaItem.DoesNotExist:
         pass
 
-    wait_for_rate_limit()
-    # Fetch from MusicBrainz API (Headers handled by mb_session)
-
-    # Get recording details
-    recording_url = f"https://musicbrainz.org/ws/2/recording/{recording_id}"
-    recording_params = {
-        "inc": "artists+releases+release-groups+isrcs+tags",
-        "fmt": "json",
-    }
-
-    try:
-        recording_response = ApiClient('musicbrainz', mb_session).get(
-            recording_url, params=recording_params, timeout=10
-        )
-        recording_response.raise_for_status()
-
-    except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 503:
-            return JsonResponse(
-                {
-                    "error": "Most likely MusicBrainz api rate limit error. Please try again in a moment."
-                },
-                status=503,
-            )
-        else:
-            return JsonResponse(
-                {
-                    "error": f"Failed to fetch details from MusicBrainz (Error {e.response.status_code})."
-                },
-                status=e.response.status_code,
-            )
-
-    except requests.exceptions.RequestException:
-        return JsonResponse(
-            {
-                "error": "Failed to connect to MusicBrainz. Please check your network connection."
-            },
-            status=500,
-        )
-
-    recording_data = recording_response.json()
+    recording_data = fetch_musicbrainz_recording(recording_id)
 
     # Get title and artist
     title = recording_data.get("title", "Untitled")

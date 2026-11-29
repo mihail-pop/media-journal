@@ -602,16 +602,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const originalContent = [...btn.childNodes];
     btn.textContent = '...';
     btn.disabled = true;
-    
+    const isMusic = itemData.source === 'musicbrainz';
+    let notification;
+    let retry;
+
     try {
-      const response = await fetch('/api/add_to_list/', {
+      const url = '/api/add_to_list/';
+      const options = {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-CSRFToken': document.querySelector('input[name=csrfmiddlewaretoken]').value
         },
         body: JSON.stringify(itemData)
-      });
+      };
+      const response = isMusic
+        ? await MusicBrainzRetry.fetch(url, options, message => { notification ??= ApiFeedback.progress(message); })
+        : await fetch(url, options);
+      if (isMusic && MusicBrainzRetry.isBusy(response)) retry = () => addToList(itemData, btn);
       
       const data = await ApiFeedback.readResponse(response, itemData.source);
       if (state.version !== version) return;
@@ -636,7 +644,9 @@ document.addEventListener('DOMContentLoaded', () => {
       state.saving = false;
       btn.replaceChildren(...originalContent);
       btn.disabled = false;
-      ApiFeedback.notify(error, itemData.source);
+      if (error.name !== 'AbortError') ApiFeedback.notify(error, itemData.source, { retry, retryFirst: true });
+    } finally {
+      notification?.remove();
     }
   }
   

@@ -43,6 +43,13 @@
   box-shadow: 0 4px 16px #0003;
 }
 .api-feedback-toast a:hover { color: white; }
+.api-feedback-progress {
+  background: #ff9800;
+  padding: 12px 24px;
+  font-weight: 500;
+  text-align: center;
+  justify-content: center;
+}
 .api-feedback-close { padding: 0; border: none; background: none; color: inherit; font-size: 1.4em; cursor: pointer; }
 .api-unavailable { max-width: 38rem; margin: 4rem auto; padding: 2rem; text-align: center; }
 .api-unavailable p { line-height: 1.6; }
@@ -52,4 +59,5 @@
   .api-feedback { font-size: 1.7rem; padding: 1rem; }
   .api-feedback-compact { padding: 0; font: inherit; }
   .api-feedback-toast { top: 5rem; padding: 1.2rem; font-size: 1.8rem; }
+  .api-feedback-progress { width: 90%; max-width: 90%; padding: 20px 40px; font-size: 2.5rem; border-radius: 12px; }
 }

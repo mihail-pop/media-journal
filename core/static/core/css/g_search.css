@@ -577,6 +577,8 @@
 }
 
 .search-message { color: var(--text-light); text-align: center; }
+.search-message .api-feedback button { background: rgb(255 255 255 / 0.14); }
+.search-message .api-feedback button:hover { background: rgb(255 255 255 / 0.25); }
 
 @keyframes slideDown {
   to {

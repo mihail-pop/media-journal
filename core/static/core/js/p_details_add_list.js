@@ -66,7 +66,10 @@ document.addEventListener('DOMContentLoaded', () => {
     saving = true;
     setOpen(false);
     buttons.forEach(button => { button.disabled = true; });
-    const notification = showNotification('Adding to your list...', 'warning');
+    const provider = addButton.dataset.source || 'tmdb';
+    const isMusic = provider === 'musicbrainz';
+    const notification = isMusic ? ApiFeedback.progress('Adding to your list...')
+      : showNotification('Adding to your list...', 'warning');
     const data = addButton.id === 'add-season-to-list-button' ? {
       tmdb_id: Number(addButton.dataset.tmdbId),
       season_number: Number(addButton.dataset.seasonNumber),
@@ -79,13 +82,18 @@ document.addEventListener('DOMContentLoaded', () => {
       cover_url: addButton.dataset.coverUrl,
       status,
     };
+    let retry;
     try {
-      const response = await fetch(control.dataset.addUrl, {
+      const options = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
         body: JSON.stringify(data),
-      });
-      const result = await ApiFeedback.readResponse(response, addButton.dataset.source || 'tmdb');
+      };
+      const response = isMusic
+        ? await MusicBrainzRetry.fetch(control.dataset.addUrl, options, message => { notification.textContent = message; })
+        : await fetch(control.dataset.addUrl, options);
+      if (isMusic && MusicBrainzRetry.isBusy(response)) retry = () => addItem(status);
+      const result = await ApiFeedback.readResponse(response, provider);
       if (!(result.message || result.success)) {
         throw new Error(result.error || 'Failed to add item.');
       }
@@ -97,7 +105,7 @@ document.addEventListener('DOMContentLoaded', () => {
       saving = false;
       buttons.forEach(button => { button.disabled = false; });
       notification?.remove();
-      ApiFeedback.notify(error, addButton.dataset.source || 'tmdb');
+      if (error.name !== 'AbortError') ApiFeedback.notify(error, provider, { retry, retryFirst: true });
     }
   }
 
