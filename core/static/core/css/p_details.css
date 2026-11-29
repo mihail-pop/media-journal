@@ -3317,7 +3317,7 @@ body:not([data-theme="light"]):not([data-theme="pink"]):not([data-theme="cake"])
   margin-bottom: 1rem;
 }
 
-.journal-entries-list.grid-view .journal-entry-card {
+.journal-entries-list.grid-view .journal-entry-card:not([hidden]) {
   break-inside: avoid;
   page-break-inside: avoid;
   -webkit-column-break-inside: avoid;
@@ -3379,7 +3379,7 @@ body:not([data-theme="light"]):not([data-theme="pink"]):not([data-theme="cake"])
 }
 
 /* Keep the cards' own spacing intact; separate the composer only when entries exist. */
-.journal-section:has(.journal-entries-list > .journal-entry-card) .journal-composer {
+.journal-section:has(.journal-entries-list > .journal-entry-card:not([hidden])) .journal-composer {
   margin-top: 1.5rem;
 }
 

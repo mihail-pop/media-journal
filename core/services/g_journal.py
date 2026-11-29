@@ -37,8 +37,6 @@ def journal_page(item, *, query='', sort='activity_date', direction='desc', page
     has_entries = bool(notes or total_logs)
     if query:
         logs = logs.filter(Q(title__icontains=query) | Q(content__icontains=query))
-        if query.casefold() not in notes.casefold():
-            notes = ''
     count = logs.count() if query else total_logs
     descending = direction != 'asc'
     if sort == 'title':
@@ -53,7 +51,7 @@ def journal_page(item, *, query='', sort='activity_date', direction='desc', page
     start = (page - 1) * JOURNAL_PAGE_SIZE
     entries = list(logs[start:start + JOURNAL_PAGE_SIZE])
     return {
-        'logs': entries, 'notes': notes if page == 1 else '',
+        'logs': entries, 'notes': notes,
         'log_data': [serialize_log(log) for log in entries],
         'has_entries': has_entries, 'has_more': start + len(entries) < count,
         'remaining': max(0, count - start - len(entries)), 'page': page,

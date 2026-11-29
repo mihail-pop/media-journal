@@ -602,6 +602,12 @@ function journalMoreButton() {
   document.getElementById('j-show-more-btn').textContent = journalState.hasMore ? `Show More (${journalState.remaining})` : 'Show Less';
 }
 
+function filterJournalNote() {
+  const search = document.getElementById('j-search').value.trim().toLowerCase();
+  document.querySelector('#journal-entries-list .notes-card').hidden =
+    !journalState.notes || !journalState.notes.toLowerCase().includes(search);
+}
+
 async function loadJournalPage(append = false) {
   journalState.request?.abort();
   const controller = new AbortController();
@@ -620,11 +626,12 @@ async function loadJournalPage(append = false) {
     if (!response.ok || !data.success) throw new Error(data.error || 'Unable to load journal entries.');
     if (journalState.request !== controller) return;
     const list = document.getElementById('journal-entries-list');
-    if (append) list.insertAdjacentHTML('beforeend', data.html);
-    else {
-      list.innerHTML = data.html;
+    if (!append) {
+      list.querySelectorAll('.log-card').forEach(card => card.remove());
       journalState.logs.clear();
     }
+    list.insertAdjacentHTML('beforeend', data.html);
+    filterJournalNote();
     data.logs.forEach(log => journalState.logs.set(log.id, log));
     journalState.page = data.page;
     journalState.hasMore = data.has_more;
@@ -665,6 +672,28 @@ document.addEventListener('DOMContentLoaded', () => {
   journalMoreButton();
 
   const list = document.getElementById('journal-entries-list');
+  // The first page includes logs even when the journal later filters them out.
+  const hasLogs = journalState.logs.size > 0;
+  document.addEventListener('media-item:notes-saved', ({ detail: item }) => {
+    if (String(item.id) !== journalState.itemId) return;
+    const previousNote = journalState.notes.replace(/\r\n?/g, '\n');
+    const notes = (item.notes || '').replace(/\r\n?/g, '\n');
+    journalState.notes = notes;
+    list.querySelector('.notes-card .entry-content').innerHTML = journalMarkup(notes.trim());
+    root.dataset.hasEntries = String(Boolean(notes || hasLogs));
+    filterJournalNote();
+
+    const drafts = journalState.drafts;
+    if (drafts.notes?.content === previousNote) {
+      delete drafts.notes;
+      storeJournalDraft();
+      root.querySelector('.composer-placeholder span').textContent = drafts.logs ? 'Resume writing...' : 'Start writing...';
+    }
+    if (journalState.mode === 'notes' && !drafts.notes) {
+      document.getElementById('journal-textarea').value = notes;
+      if (root.querySelector('.j-tab-btn[data-tab="preview"]').classList.contains('active')) setComposerTab('preview');
+    }
+  });
   const viewButton = document.getElementById('j-view-toggle');
   function updateViewButton() {
     const grid = list.classList.contains('grid-view');

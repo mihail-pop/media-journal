@@ -961,6 +961,9 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
           if (res.success) {
             // If server returned the updated item, try to replace/move it in any open lists
             if (res.item) {
+              if (Object.hasOwn(changes, 'notes')) {
+                document.dispatchEvent(new CustomEvent('media-item:notes-saved', { detail: res.item }));
+              }
               try {
                 if (window.replaceItemElement) window.replaceItemElement(res.item);
                 if (window.replaceHistoryItem) window.replaceHistoryItem(res.item);
