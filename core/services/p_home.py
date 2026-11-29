@@ -1,15 +1,20 @@
+import logging
 import os
 import time
 import threading
 from collections import defaultdict
 from datetime import timedelta, datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from django.conf import settings
+from django.db import close_old_connections
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.timesince import timeuntil
 
 from core.models import CalendarEvent, MediaItem
+from core.services.g_api_errors import ApiError
 from core.services.g_calendar_dates import (
     all_day_datetime,
     calendar_iso_datetime,
@@ -21,6 +26,9 @@ from core.services.g_calendar_dates import (
 )
 from core.services.m_anime_manga import update_anilist_anime_manga
 from core.services.m_movies_tvshows import update_tmdb_seasons
+
+
+logger = logging.getLogger(__name__)
 
 
 def get_home_upcoming(media_types=None):
@@ -323,34 +331,96 @@ def start_media_cleanup_loop():
     t = threading.Thread(target=loop, daemon=True)
     t.start()
 
+
+def _read_background_pause(path):
+    try:
+        return float(path.read_text(encoding='ascii'))
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        logger.warning("Could not read background check pause from %s", path, exc_info=True)
+        return 0
+
+
+def _save_background_pause(path, resume_at):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with NamedTemporaryFile(mode='w', encoding='ascii', dir=path.parent, delete=False) as file:
+            temporary_path = Path(file.name)
+            file.write(str(resume_at))
+        temporary_path.replace(path)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def _run_background_update_loop(provider, get_items, update_item, *, skip_item=None):
+    print(f"{provider} background update loop started")
+    pause_file = Path(settings.BASE_DIR) / 'data' / 'background-checks' / f'{provider.lower()}.pause'
+    resume_at = 0
+    while True:
+        try:
+            now = timezone.now()
+            resume_at = max(resume_at, _read_background_pause(pause_file))
+            if now.timestamp() < resume_at:
+                time.sleep(1800)
+                continue
+
+            close_old_connections()
+            cutoff = now - timedelta(days=7)
+            attempts = 0
+            for item in get_items(cutoff):
+                # Another app worker may have paused this provider since the batch started.
+                resume_at = max(resume_at, _read_background_pause(pause_file))
+                if timezone.now().timestamp() < resume_at:
+                    break
+                try:
+                    if skip_item is not None and skip_item(item):
+                        continue
+                    update_item(item)
+                except ApiError as error:
+                    # The item updaters pass provider-wide outages and rate limits here.
+                    resume_at = (timezone.now() + timedelta(days=7)).timestamp()
+                    logger.warning("%s background checks paused for 7 days: %s", provider, error)
+                    try:
+                        _save_background_pause(pause_file, resume_at)
+                    except OSError:
+                        logger.exception("Could not persist the %s background pause", provider)
+                    break
+                except Exception:
+                    logger.exception("%s background check failed for item %s", provider, item.pk)
+                    close_old_connections()
+
+                attempts += 1
+                time.sleep(30)
+                if attempts >= 60:
+                    break
+            if now.timestamp() >= resume_at:
+                print(f"{provider} check loop finished batch. Pausing for 30 minutes...")
+        except Exception:
+            logger.exception("%s background batch failed. Will retry on the next pass.", provider)
+        time.sleep(1800)
+
+
 def start_tmdb_background_loop():
     global _started_tmdb
     if _started_tmdb:
         return
     _started_tmdb = True
 
-    def loop():
-        print("TMDB background update loop started")
-        while True:
-            now = timezone.now()
-            cutoff = now - timedelta(days=7)
+    def get_items(cutoff):
+        return MediaItem.objects.filter(media_type="tv", source="tmdb", last_updated__lt=cutoff).exclude(
+            provider_ids__tmdb__icontains='_s'
+        ).exclude(
+            provider_ids__tmdb__startswith='custom_'
+        )
 
-            items = MediaItem.objects.filter(media_type="tv", source="tmdb").exclude(
-                provider_ids__tmdb__icontains='_s'
-            ).exclude(
-                provider_ids__tmdb__startswith='custom_'
-            )
-            eligible = [item for item in items if item.last_updated < cutoff]
-
-            for item in eligible[:60]:
-                update_tmdb_seasons(item)
-                time.sleep(30)
-
-            print("TMDB check loop finished batch. Pausing for 1 hour...")
-            time.sleep(1800)
-
-    t = threading.Thread(target=loop, daemon=True)
-    t.start()
+    threading.Thread(
+        target=_run_background_update_loop,
+        args=('TMDB', get_items, update_tmdb_seasons),
+        daemon=True,
+    ).start()
 
 
 def start_anilist_background_loop():
@@ -359,34 +429,21 @@ def start_anilist_background_loop():
         return
     _started_anilist = True
 
-    def loop():
-        print("AniList background update loop started")
-        while True:
-            now = timezone.now()
-            cutoff = now - timedelta(days=7)
+    def get_items(cutoff):
+        return MediaItem.objects.filter(
+            media_type__in=["anime", "manga"], last_updated__lt=cutoff,
+        ).exclude(
+            provider_ids__anilist__startswith='custom_'
+        ).exclude(
+            provider_ids__mal__startswith='custom_'
+        )
 
-            items = MediaItem.objects.filter(
-                media_type__in=["anime", "manga"]
-            ).exclude(
-                provider_ids__anilist__startswith='custom_'
-            ).exclude(
-                provider_ids__mal__startswith='custom_'
-            )
-            eligible = [
-                item
-                for item in items
-                if item.last_updated < cutoff and not has_sequel(item)
-            ]
-
-            for item in eligible[:60]:
-                update_anilist_anime_manga(item)
-                time.sleep(30)
-
-            print("AniList check loop finished batch. Pausing for 1 hour...")
-            time.sleep(1800)
-
-    t = threading.Thread(target=loop, daemon=True)
-    t.start()
+    threading.Thread(
+        target=_run_background_update_loop,
+        args=('AniList', get_items, update_anilist_anime_manga),
+        kwargs={'skip_item': has_sequel},
+        daemon=True,
+    ).start()
 
 
 def has_sequel(item):

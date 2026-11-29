@@ -81,8 +81,12 @@ def api_request(provider, method, url, *, http=None, **kwargs):
         raise ApiError(provider)
     if provider in ('anilist', 'mal') and isinstance(data, dict) and data.get('errors'):
         errors = data['errors']
-        limited = any(str(error.get('status')) == '429' for error in errors if isinstance(error, dict))
-        raise ApiError(provider, 'rate_limited' if limited else 'unavailable')
+        statuses = {str(error.get('status')) for error in errors if isinstance(error, dict)}
+        if '429' in statuses:
+            raise ApiError(provider, 'rate_limited')
+        if statuses == {'404'}:
+            raise ApiError(provider, 'not_found')
+        raise ApiError(provider)
     return response
 
 

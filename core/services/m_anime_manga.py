@@ -2,12 +2,11 @@ from core.services.g_api_errors import ApiError, ApiClient, require_api_data
 import time
 from datetime import datetime, date
 
-import requests
 from django.http import JsonResponse
 from django.utils import timezone
 
 from core.models import MediaItem
-from core.services.g_background_updates import update_background_metadata
+from core.services.g_background_updates import PROVIDER_PAUSE_ERRORS, update_background_metadata
 from core.services.g_runtimes import positive_runtime
 from core.services.g_utils import apply_initial_item_status, download_image
 from core.services.g_relations import pack_relations
@@ -602,8 +601,10 @@ def update_anilist_anime_manga(item: MediaItem):
         if anilist_data["mal_id"]:
             provider_ids["mal"] = str(anilist_data["mal_id"])
         
-    except (requests.exceptions.RequestException, ApiError) as e:
-        print(f"[AniList Update] Network error for {item.title}: {e}")
+    except ApiError as e:
+        if e.code in PROVIDER_PAUSE_ERRORS:
+            raise
+        print(f"[AniList Update] Skipped {item.title}: {e}")
         update_background_metadata(item, last_updated=timezone.now())
         return
     except Exception as e:

@@ -2,14 +2,12 @@ from core.services.g_api_errors import ApiError, ApiClient, require_api_data
 import time
 
 import concurrent.futures
-import requests
 from django.http import JsonResponse
 from django.utils import timezone
-from requests.exceptions import RequestException
 from datetime import datetime
 
 from core.models import APIKey, MediaItem
-from core.services.g_background_updates import update_background_metadata
+from core.services.g_background_updates import PROVIDER_PAUSE_ERRORS, update_background_metadata
 from core.services.g_runtimes import tmdb_episode_runtime, tmdb_season_runtime
 from core.services.g_utils import apply_initial_item_status, download_image
 
@@ -593,8 +591,10 @@ def update_tmdb_seasons(media_item):
         response = ApiClient('tmdb').get(url, params=params, timeout=10)
         response.raise_for_status()
         data = response.json()
-    except (RequestException, ApiError) as e:
-        print(f"TMDB update skipped for {media_item.title} — no connection or error: {e}")
+    except ApiError as e:
+        if e.code in PROVIDER_PAUSE_ERRORS:
+            raise
+        print(f"TMDB update skipped for {media_item.title}: {e}")
         update_background_metadata(media_item, last_updated=timezone.now())
         return False
     except Exception as e:

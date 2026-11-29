@@ -5,6 +5,9 @@ from django.db.models import Q
 from core.models import MediaItem
 
 
+PROVIDER_PAUSE_ERRORS = {'unavailable', 'rate_limited'}
+
+
 def update_background_metadata(item, **changes):
     """Update an existing row only if its relevant metadata is still unchanged.
 
