@@ -539,7 +539,7 @@ async function saveJournalEntry() {
   const payload = mode === 'notes' ? { notes: content } : {
     action: 'save', item_id: journalState.itemId, log_id: draft.id, content,
     title: draft.title.trim(), activity_date: draft.date,
-    score: document.getElementById('log-score').value,
+    score: document.getElementById('log-score').value, rating_mode: appRatingMode,
     progress_unit: draft.progress_unit, progress_start: draft.progress_start,
     progress_end: draft.progress_end, is_spoiler: draft.is_spoiler,
   };

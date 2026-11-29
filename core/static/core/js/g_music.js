@@ -33,6 +33,12 @@ function invalidateMusicPlaylistLoad(shared = true) {
     if (shared) localStorage.setItem(musicPlaylistRequestKey, `${tabId}:${musicPlaylistGeneration}`);
 }
 
+window.beginMusicPlaylistRequest = function() {
+    invalidateMusicPlaylistLoad();
+    const requestId = localStorage.getItem(musicPlaylistRequestKey);
+    return () => requestId === localStorage.getItem(musicPlaylistRequestKey);
+};
+
 function setMusicPlaybackKind(kind, preserveRequest = false) {
     invalidateMusicPlaylistLoad(!preserveRequest);
     musicPlaybackKind = kind === 'news' ? 'news' : 'music';
@@ -383,7 +389,7 @@ function initMusicPlayer() {
 }
 
 function loadPlaylist() {
-  setMusicPlaybackKind(localStorage.getItem(musicPlaybackKindKey));
+  setMusicPlaybackKind(localStorage.getItem(musicPlaybackKindKey), true);
   const generation = musicPlaylistGeneration;
   const requestId = localStorage.getItem(musicPlaylistRequestKey);
   const requestedKind = musicPlaybackKind;
@@ -406,8 +412,10 @@ function loadPlaylist() {
           if (savedList && savedList.length > 0) {
               musicPlaylist = savedList;
               musicCurrentIndex = parseInt(localStorage.getItem('music_player_index')) || 0;
-              
-              if (lastVideo && musicPlaylist.find(v => v.video_id === lastVideo)) {
+
+              const indexedTrack = musicPlaylist[musicCurrentIndex];
+              const sameListTrack = typeof indexedTrack?.list_status === 'string' && indexedTrack.video_id === lastVideo;
+              if (!sameListTrack && lastVideo && musicPlaylist.find(v => v.video_id === lastVideo)) {
                   musicCurrentIndex = musicPlaylist.findIndex(v => v.video_id === lastVideo);
               }
               
@@ -519,7 +527,9 @@ function createPlayer(videoId, startTime = 0, startPaused = false) {
       }
   } catch(e) {}
   
-  let currentData = musicPlaylist.find(v => v.video_id === actualVideoToPlay);
+  const indexedTrack = musicPlaylist[musicCurrentIndex];
+  let currentData = typeof indexedTrack?.list_status === 'string' && indexedTrack.video_id === actualVideoToPlay
+      ? indexedTrack : musicPlaylist.find(v => v.video_id === actualVideoToPlay);
   
   // If the video isn't found in the current fresh playlist, fall back to our saved history entry
   if (!currentData && sessionHistory.length > 0 && sessionHistory[historyIndex]) {
@@ -1103,27 +1113,34 @@ function bindPlayerEvents() {
                           document.querySelector('meta[name="csrf-token"]')?.content || 
                           getCookie('csrftoken');
         
+        this.disabled = true;
         fetch('/api/toggle-music-favorite/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
           body: JSON.stringify({ item_id: itemId, favorite: !isFav })
-        }).then(res => res.json()).then(data => {
-          if (data.success) {
-            this.dataset.favorite = !isFav;
-            this.innerHTML = iconHeart(!isFav);
-            const playlistItems = musicPlaylist.filter(v => String(v.item_id) === String(itemId));
-            if (playlistItems.length) {
-              playlistItems.forEach(video => { video.is_favorite = !isFav; });
-              if (isSequentialMode) {
-                  localStorage.setItem('music_player_playlist', JSON.stringify(musicPlaylist));
-              }
-            }
-            sessionHistory.forEach(v => {
-                if (String(v.item_id) === String(itemId)) v.is_favorite = !isFav;
-            });
-            saveHistory();
+        }).then(async response => {
+          const data = await response.json();
+          if (!response.ok || !data.success) throw new Error(data.error || 'Could not update the favorite.');
+          if (this.dataset.itemId === itemId) {
+              this.dataset.favorite = !isFav;
+              this.innerHTML = iconHeart(!isFav);
           }
-        });
+          const playlistItems = musicPlaylist.filter(v => String(v.item_id) === String(itemId));
+          if (playlistItems.length) {
+            playlistItems.forEach(video => { video.is_favorite = !isFav; });
+            if (isSequentialMode) {
+                localStorage.setItem('music_player_playlist', JSON.stringify(musicPlaylist));
+            }
+          }
+          sessionHistory.forEach(v => {
+            if (String(v.item_id) === String(itemId)) v.is_favorite = !isFav;
+          });
+          saveHistory();
+        }).catch(error => {
+          if (window.ApiFeedback) window.ApiFeedback.notify({ error: error.message });
+          else alert(error.message);
+        })
+          .finally(() => { this.disabled = false; });
     });
 }
 
@@ -1194,6 +1211,13 @@ function renderHistoryList() {
 
 function playVideoInternal(videoObj) {
     if (musicPlayer && isMusicPlayerReady) {
+        if (typeof videoObj.list_status === 'string') {
+            const index = musicPlaylist.findIndex(song => song.item_id === videoObj.item_id);
+            if (index !== -1) {
+                musicCurrentIndex = index;
+                localStorage.setItem('music_player_index', index);
+            }
+        }
         if (musicPlaybackKind === 'music') musicPlayTracking?.begin(videoObj, { fresh: true });
         musicPlayer.loadVideoById(videoObj.video_id);
         localStorage.setItem('music_player_video', videoObj.video_id);
@@ -1268,6 +1292,22 @@ function hasFixedPlaybackQueue() {
 function playPrev() {
     if (hasFixedPlaybackQueue()) {
         playQueueItem(musicCurrentIndex - 1);
+        return;
+    }
+    const section = musicPlaylist[musicCurrentIndex]?.list_status;
+    if (typeof section === 'string') {
+        if (!musicPlayer || !isMusicPlayerReady) return;
+        const neighbor = musicPlaylist[musicCurrentIndex - 1];
+        const previous = neighbor?.list_status === section
+            ? neighbor : musicPlaylist.findLast(song => song.list_status === section);
+        if (historyIndex > 0 && sessionHistory[historyIndex - 1]?.item_id === previous.item_id) {
+            historyIndex--;
+        } else {
+            sessionHistory.push(previous);
+            historyIndex = sessionHistory.length - 1;
+        }
+        saveHistory();
+        playVideoInternal(previous);
         return;
     }
     if (historyIndex > 0) {

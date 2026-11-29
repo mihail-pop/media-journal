@@ -484,10 +484,13 @@ def get_tmdb_discover(media_type, page, query="", sort="popularity.desc", year="
                     # We only need basic details, no append_to_response needed to keep it lightning fast
                     resp = ApiClient('tmdb').get(detail_url, params={"api_key": api_key}, timeout=3)
                     if resp.status_code == 200:
-                        return tv_id, resp.json().get("next_episode_to_air")
+                        details = resp.json()
+                        if isinstance(details, dict):
+                            episode = details.get("next_episode_to_air")
+                            if isinstance(episode, dict):
+                                return tv_id, episode
                 except ApiError:
-                    raise
-                except Exception:
+                    # An optional next-episode lookup must not discard the Discover page.
                     pass
                 return tv_id, None
 

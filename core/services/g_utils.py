@@ -185,6 +185,14 @@ def display_to_rating(display_value: int | None, rating_mode: str) -> int | None
     return None
 
 
+def submitted_rating_mode(value, fallback):
+    if value is None:
+        return fallback
+    if value not in ('faces', 'stars_5', 'scale_10', 'scale_100'):
+        raise ValueError('Choose a valid scoring scale.')
+    return value
+
+
 def rating_from_edit(display_value, rating_mode, current_rating):
     """Preserve the stored score when an edit submits its unchanged display value."""
     value = None if display_value in (None, '', 'null') else int(display_value)

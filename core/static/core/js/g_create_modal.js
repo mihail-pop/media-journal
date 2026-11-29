@@ -524,10 +524,14 @@ document.addEventListener("DOMContentLoaded", function () {
   setupImagePreview("create-cover-input", "create-cover-preview", "create-cover-container");
 
   // Form Submission
+  const submitButton = form.querySelector('button[type="submit"]');
+  let creating = false;
   form.addEventListener("submit", function(e) {
     e.preventDefault();
+    if (creating) return;
 
     const formData = new FormData(form);
+    formData.set('rating_mode', document.body.dataset.ratingMode || 'faces');
     
     // Append the media type dynamically derived from the page's body attribute
     const mediaType = document.body.dataset.mediaType || "movies";
@@ -537,6 +541,8 @@ document.addEventListener("DOMContentLoaded", function () {
     createCollectionSelect.values().forEach(id => formData.append("collections", id));
     formData.append("creators", createCurrentCreators.join(","));
 
+    creating = true;
+    submitButton.disabled = true;
     fetch("/create-custom-item/", {
       method: "POST",
       headers: {
@@ -560,6 +566,10 @@ document.addEventListener("DOMContentLoaded", function () {
     .catch(err => {
       console.error(err);
       alert("Error saving custom item.");
+    })
+    .finally(() => {
+      creating = false;
+      submitButton.disabled = false;
     });
   });
 

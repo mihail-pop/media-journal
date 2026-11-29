@@ -7,6 +7,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from core.models import AppSettings, MediaItem, MediaItemLog
 from core.services.g_journal import apply_log_changes, journal_page, serialize_log
+from core.services.g_utils import submitted_rating_mode
 
 
 @require_GET
@@ -65,7 +66,7 @@ def manage_journal_log(request):
                 log = MediaItemLog.objects.get(pk=log_id, item=item) if log_id else MediaItemLog(item=item)
                 log.item = item
                 preferences = AppSettings.objects.only('rating_mode').first()
-                mode = preferences.rating_mode if preferences else 'faces'
+                mode = submitted_rating_mode(data.get('rating_mode'), preferences.rating_mode if preferences else 'faces')
                 apply_log_changes(log, data, mode).save()
         return JsonResponse({'success': True})
     except (MediaItem.DoesNotExist, MediaItemLog.DoesNotExist):

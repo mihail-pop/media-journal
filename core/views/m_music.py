@@ -116,17 +116,7 @@ def musicbrainz_detail(request, recording_id):
     try:
         item = saved_provider_item('music', 'musicbrainz', recording_id)
 
-        # Fetch and auto-repair positions if any are corrupted/duplicated # Remove auto-repair after one year or so it's a temporary fix that won't be needed forever
-        videos = list(item.music_videos.all().order_by('position'))
-        needs_repair = False
-        for i, v in enumerate(videos, start=1):
-            if v.position != i:
-                v.position = i
-                needs_repair = True
-        
-        if needs_repair:
-            for v in videos:
-                v.save(update_fields=['position'])
+        videos = item.music_videos.order_by('position', 'pk')
 
         youtube_links = [
             {

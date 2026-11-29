@@ -16,7 +16,7 @@ from django.views.decorators.http import require_GET, require_POST
 from core.models import MediaItem, MusicVideo, Screenshot
 from core.services.g_api import serialize_game_screenshot
 from core.services.g_utils import download_image
-from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
+from core.services.g_media_files import MediaFileBatch, image_upload_extension, media_paths, remove_replaced_media_files
 from core.services.g_details_sections import fetch_sections
 from core.services.g_screenshot_uploads import cancel_screenshot_upload, finish_screenshot_upload, stage_screenshots
 
@@ -41,9 +41,10 @@ def _upload_item_image(request, kind, folder):
     if not upload or source not in ('tmdb', 'anilist', 'mal', 'igdb', 'openlib', 'musicbrainz') or not source_id:
         return JsonResponse({'error': 'Missing or invalid item information.'}, status=400)
 
-    extension = os.path.splitext(upload.name)[1].lower()
-    if extension not in ('.jpg', '.jpeg', '.png', '.webp', '.gif'):
-        return JsonResponse({'error': 'Unsupported file type.'}, status=400)
+    try:
+        extension = image_upload_extension(upload)
+    except ValueError as error:
+        return JsonResponse({'error': str(error)}, status=400)
 
     lookup = {f'provider_ids__{source}': str(source_id)}
     if media_type and source in ('tmdb', 'mal', 'anilist'):

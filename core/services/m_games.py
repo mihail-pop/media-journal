@@ -13,8 +13,7 @@ from core.services.g_item_save import save_provider_item
 from core.services.g_utils import download_image, normalize_search_text
 from core.services.g_relations import pack_relations
 
-IGDB_ACCESS_TOKEN = None
-IGDB_TOKEN_EXPIRY = 0
+_igdb_token_cache = None
 
 
 def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='planned'):
@@ -168,10 +167,7 @@ def save_igdb_item(igdb_id, *, http=None, prepare_only=False, initial_status='pl
 
 
 def get_igdb_token(*, http=None):
-    global IGDB_ACCESS_TOKEN, IGDB_TOKEN_EXPIRY
-
-    if IGDB_ACCESS_TOKEN and IGDB_TOKEN_EXPIRY > time.time():
-        return IGDB_ACCESS_TOKEN
+    global _igdb_token_cache
 
     try:
         igdb_keys = APIKey.objects.get(name="igdb")
@@ -179,6 +175,11 @@ def get_igdb_token(*, http=None):
         raise ApiError('igdb', 'missing_key')
     if not igdb_keys.key_1 or not igdb_keys.key_2:
         raise ApiError('igdb', 'missing_key')
+
+    credentials = (igdb_keys.key_1, igdb_keys.key_2)
+    cached = _igdb_token_cache
+    if cached and cached[0] == credentials and cached[2] > time.time():
+        return cached[1]
 
     url = "https://id.twitch.tv/oauth2/token"
     params = {
@@ -192,9 +193,9 @@ def get_igdb_token(*, http=None):
         return None
 
     token_data = resp.json()
-    IGDB_ACCESS_TOKEN = token_data["access_token"]
-    IGDB_TOKEN_EXPIRY = time.time() + token_data["expires_in"] - 60
-    return IGDB_ACCESS_TOKEN
+    token = token_data["access_token"]
+    _igdb_token_cache = (credentials, token, time.time() + token_data["expires_in"] - 60)
+    return token
 
 
 def search_igdb_games(query, headers, *, fields, conditions, limit, offset=0):
@@ -285,7 +286,22 @@ def get_igdb_discover(
 
     fields_to_request = "id, name, cover.url, summary, rating, genres.name, first_release_date, artworks.url, screenshots.url, hypes"
 
-    adult_conditions = [] if allow_adult else ['(themes = null | themes != (42))']
+    filters = [] if allow_adult else ['(themes = null | themes != (42))']
+    if genre.isascii() and genre.isdecimal():
+        filters.append(f"genres = ({genre})")
+    if platform.isascii() and platform.isdecimal():
+        filters.append(f"platforms = ({platform})")
+    if free_to_play:
+        filters.append('keywords.slug = "free-to-play"')
+    if year and (query or sort != 'hypes'):
+        try:
+            year_int = int(year)
+            start_time = int(datetime(year_int, 1, 1).timestamp())
+            end_time = int(datetime(year_int, 12, 31, 23, 59, 59).timestamp())
+            filters.extend((f"first_release_date >= {start_time}", f"first_release_date <= {end_time}"))
+        except (ValueError, OverflowError, OSError):
+            pass
+
     if not query:
         if sort == 'hypes':
             current_time = int(time.time())
@@ -303,37 +319,16 @@ def get_igdb_discover(
                 "rating_count > 50"
             ]
             
-            if year:
-                try:
-                    year_int = int(year)
-                    start_time = int(datetime(year_int, 1, 1).timestamp())
-                    end_time = int(datetime(year_int, 12, 31, 23, 59, 59).timestamp())
-                    conditions.append(f"first_release_date >= {start_time}")
-                    conditions.append(f"first_release_date <= {end_time}")
-                except ValueError:
-                    pass
-                    
             sort_clause = f"sort {sort} desc" if sort else "sort total_rating desc"
 
-        conditions.extend(adult_conditions)
-        if genre:
-            conditions.append(f"genres = ({genre})")
-        if platform:
-            conditions.append(f"platforms = ({platform})")
-        if free_to_play:
-            conditions.append('keywords.slug = "free-to-play"')
-
-        where_clause = " & ".join(conditions)
+        where_clause = " & ".join(conditions + filters)
         
         data = f"fields {fields_to_request}; where {where_clause}; {sort_clause}; limit 20; offset {offset};"
 
     try:
         if query:
-            conditions = list(adult_conditions)
-            if free_to_play:
-                conditions.append('keywords.slug = "free-to-play"')
             results_raw = search_igdb_games(query, headers, fields=fields_to_request,
-                                            conditions=conditions, limit=20, offset=offset)
+                                            conditions=filters, limit=20, offset=offset)
         else:
             response = ApiClient('igdb').post(
                 "https://api.igdb.com/v4/games", headers=headers, data=data.encode('utf-8')

@@ -57,6 +57,7 @@ document.addEventListener("DOMContentLoaded", function () {
   let editCurrentCollections = [];
   let initialEditValues;
   let initialEditCollections;
+  let editLoadVersion = 0;
   let editAllCollections = [];
   window.ModalTagFields?.attach({
     control: document.getElementById('edit-collection-select'),
@@ -79,7 +80,8 @@ document.addEventListener("DOMContentLoaded", function () {
       const option = document.createElement("div");
       option.className = "custom-option collection-option";
       option.dataset.value = col.id;
-      option.innerHTML = `<span>${col.title}</span><span class="collection-check">✕</span>`;
+      option.innerHTML = `<span></span><span class="collection-check">✕</span>`;
+      option.firstElementChild.textContent = col.title;
       
       option.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -770,10 +772,10 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
       e.stopPropagation();
       
       const itemId = card.dataset.id;
+      const version = ++editLoadVersion;
       const mediaType = card.dataset.mediaType;
       const coverUrl = card.dataset.coverUrl;
       const bannerUrl = card.dataset.bannerUrl;
-      const sourceId = card.dataset.sourceId;
 
       setModalBanner(bannerUrl, mediaType);
 
@@ -790,9 +792,7 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
       const form = document.getElementById("edit-form");
       if (!form) return console.error("Edit form not found");
       
-      if (cover && coverUrl) {
-        cover.src = coverUrl;
-      }
+      if (cover) cover.src = coverUrl || '/static/core/img/placeholder.png';
       if (coverContainer && mediaType) {
         coverContainer.dataset.mediaType = mediaType;
       }
@@ -801,6 +801,7 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
       fetch(`/get-item/${itemId}/`)
         .then(res => res.json())
         .then(data => {
+          if (version !== editLoadVersion) return;
           if (!data.success) return alert("Failed to load item");
 
           populateForm(form, data.item);
@@ -809,6 +810,7 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
           window.modalScrollLock.lock('edit-item');
         })
         .catch(err => {
+          if (version !== editLoadVersion) return;
           console.error("Fetch error:", err);
           alert("Failed to load item");
         });
@@ -820,6 +822,7 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
   if (detailEditBtn) {
     detailEditBtn.addEventListener("click", function () {
       const itemId = detailEditBtn.dataset.id;
+      const version = ++editLoadVersion;
       const mediaType = detailEditBtn.dataset.mediaType;
 
       const mainBannerImage = document.querySelector('.banner-section img');
@@ -833,6 +836,7 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
       fetch(`/get-item/${itemId}/`)
         .then(res => res.json())
         .then(data => {
+          if (version !== editLoadVersion) return;
           if (!data.success) return alert("Failed to load item");
           populateForm(form, data.item);
           modal.classList.remove("modal-hidden");
@@ -840,24 +844,22 @@ const hiddenInput = form.querySelector('#edit_status_hidden');
           window.modalScrollLock.lock('edit-item');
         })
         .catch(err => {
+          if (version !== editLoadVersion) return;
           console.error("Fetch error:", err);
           alert("Failed to load item");
         });
     });
   }
 
-  // Modal close
-  document.getElementById("edit-close-btn")?.addEventListener("click", () => {
+  function closeEditModal() {
+    editLoadVersion++;
     modal.classList.add("modal-hidden");
     overlay.classList.add("modal-hidden");
     window.modalScrollLock.unlock('edit-item');
-  });
+  }
 
-  overlay?.addEventListener("click", () => {
-    modal.classList.add("modal-hidden");
-    overlay.classList.add("modal-hidden");
-    window.modalScrollLock.unlock('edit-item');
-  });
+  document.getElementById("edit-close-btn")?.addEventListener("click", closeEditModal);
+  overlay?.addEventListener("click", closeEditModal);
   
 document.getElementById("edit-delete-btn")?.addEventListener("click", function () {
   if (this.disabled) return;
@@ -923,6 +925,8 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
       e.preventDefault();
       const itemId = form.dataset.itemId;
       if (!itemId || !initialEditValues) return;
+      const version = editLoadVersion;
+      const title = modal.querySelector('.modal-title')?.textContent || "Item";
 
       const formData = Object.fromEntries(new FormData(form));
       const changes = {};
@@ -939,11 +943,10 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
         if (removed.length) changes.collections_removed = removed;
       }
       if (Object.keys(changes).length === 0) {
-        modal.classList.add('modal-hidden');
-        overlay.classList.add('modal-hidden');
-        window.modalScrollLock.unlock('edit-item');
+        closeEditModal();
         return;
       }
+      if (Object.hasOwn(changes, 'personal_rating')) changes.rating_mode = form.dataset.ratingMode;
 
       fetch(`/edit-item/${itemId}/`, {
         method: "POST",
@@ -966,11 +969,7 @@ document.getElementById("edit-delete-btn")?.addEventListener("click", function (
               }
             }
 
-            modal.classList.add("modal-hidden");
-            overlay.classList.add("modal-hidden");
-            window.modalScrollLock.unlock('edit-item');
-
-            const title = modal.querySelector('.modal-title')?.textContent || "Item";
+            if (version === editLoadVersion) closeEditModal();
             showNotification(`${title} updated successfully!`, "success");
           } else {
             alert("Failed to update item.");

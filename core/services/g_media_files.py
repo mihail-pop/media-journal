@@ -22,6 +22,7 @@ _backup_media_lock = Lock()
 _backup_readers = 0
 _deferred_media_removals = set()
 STRUCTURAL_IMAGE_FIELDS = ('cast', 'seasons', 'episodes', 'related_titles')
+IMAGE_UPLOAD_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif', '.bmp')
 STORED_MEDIA_FIELDS = {
     'core.mediaitem': ('cover_url', 'banner_url', 'cast', 'seasons', 'episodes', 'related_titles'),
     'core.screenshot': ('url',),
@@ -35,6 +36,13 @@ STORED_MEDIA_FIELDS = {
 def media_field_requested(field):
     batch = current_downloads.get()
     return batch is None or batch.fields is None or field in batch.fields
+
+
+def image_upload_extension(upload):
+    extension = Path(upload.name).suffix.lower()
+    if extension not in IMAGE_UPLOAD_EXTENSIONS:
+        raise ValueError('Choose a JPG, PNG, WebP, GIF, AVIF or BMP image.')
+    return extension
 
 
 def media_paths(value):
@@ -121,6 +129,12 @@ def _remove_replaced_media_files(paths):
             query = Q()
             for field in scalar:
                 query |= Q(**{f'{field}__in': urls})
+                if index == 0:
+                    # Check suffixed URLs once per field. media_paths compares
+                    # their underlying files against the entire candidate set.
+                    query |= Q(**{f'{field}__startswith': settings.MEDIA_URL}) & (
+                        Q(**{f'{field}__contains': '?'}) | Q(**{f'{field}__contains': '#'})
+                    )
             if query:
                 for values in model.objects.filter(query).values_list(*scalar).iterator(chunk_size=100):
                     candidates.difference_update(media_paths(values))

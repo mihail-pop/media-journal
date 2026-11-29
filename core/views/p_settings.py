@@ -102,7 +102,7 @@ def update_rating_mode(request):
             settings = AppSettings.objects.create(rating_mode=new_mode)
         else:
             settings.rating_mode = new_mode
-            settings.save()
+            settings.save(update_fields=['rating_mode'])
         return JsonResponse({"success": True})
     except Exception as e:
         return JsonResponse({"success": False, "error": str(e)})
@@ -119,7 +119,7 @@ def update_preferences(request):
     settings.show_date_field = data.get("show_date_field", False)
     settings.show_repeats_field = data.get("show_repeats_field", False)
     settings.show_collections_field = data.get("show_collections_field", False)
-    settings.save()
+    settings.save(update_fields=['show_date_field', 'show_repeats_field', 'show_collections_field'])
 
     return JsonResponse({"success": True})
 
@@ -307,7 +307,7 @@ def update_theme(request):
         settings = AppSettings.objects.create()
 
     settings.theme_mode = theme_mode
-    settings.save()
+    settings.save(update_fields=['theme_mode'])
 
     return JsonResponse({"success": True})
 
@@ -325,7 +325,7 @@ def update_details_sections(request):
             settings = AppSettings.objects.create()
             
         settings.details_sections_order = sections
-        settings.save()
+        settings.save(update_fields=['details_sections_order'])
 
         return JsonResponse({"success": True})
     except Exception as e:
@@ -409,6 +409,7 @@ def backup_status(request, task_id):
             "api_error": getattr(task, 'api_error', None),
             "failed_count": getattr(task, 'failed_count', 0),
             "download_retry_seconds": getattr(task, 'download_retry_seconds', 0),
+            "export_warnings": getattr(task, 'export_warnings', None),
             "restore_warnings": getattr(task, 'restore_warnings', None),
         }
     )

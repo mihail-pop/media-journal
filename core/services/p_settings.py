@@ -37,6 +37,7 @@ class BackupTask(threading.Thread):
         self.message = "Initializing..."
         self.details = ""
         self.result_path = None
+        self.export_warnings = None
         self.restore_warnings = None
         self.error = None
         self._cancel_event = threading.Event()
@@ -119,7 +120,7 @@ class BackupTask(threading.Thread):
             self.details += f" ({time_str})"
 
     def do_export(self):
-        export_archive(self)
+        self.export_warnings = export_archive(self)
 
     def do_import(self):
         if not self.upload_path or not os.path.exists(self.upload_path):

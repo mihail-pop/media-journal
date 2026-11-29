@@ -140,33 +140,39 @@ document.addEventListener('DOMContentLoaded', () => {
     return cookieValue;
   }
 
+  const orderSavers = new WeakMap();
+
   function saveOrder(container) {
     if (currentSearch || searchPending) return;
     const section = container.closest('.favorite-section');
     if (!section) return;
+    if (!orderSavers.has(section)) {
+      const endpoint = section.dataset.type === 'media'
+        ? '/api/favorite-media/reorder/' : '/api/favorite-persons/reorder/';
+      orderSavers.set(section, window.collectionUI.orderSaver(endpoint, () => {
+        ApiFeedback.notify({ error: 'Could not save the favorite order. Reload the page to see the saved order.' });
+      }));
+    }
+    const ids = [...container.querySelectorAll('.draggable')].map(card => card.dataset.id);
+    orderSavers.get(section).save(ids);
+  }
 
-    const type = section.dataset.type; // 'media' or 'person'
-    const ids = [...container.querySelectorAll('.draggable')].map(el => el.dataset.id);
-
-    const endpoint = type === 'media' 
-      ? '/api/favorite-media/reorder/' 
-      : '/api/favorite-persons/reorder/';
-
-    fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRFToken': getCookie('csrftoken'),
-      },
-      body: JSON.stringify({ order: ids }),
-    })
-    .then(response => {
-      if (!response.ok) {
-        console.error('Failed to save order.');
-        // Optional: notify user or revert UI
-      }
-    })
-    .catch(error => console.error('Error saving order:', error));
+  function createFavoriteCard(item, section) {
+    const card = document.createElement('div');
+    card.className = 'card draggable';
+    card.draggable = !currentSearch;
+    card.dataset.id = item.id;
+    card.dataset.mediaType = item.media_type;
+    card.innerHTML = '<a class="card-link" draggable="false"><div class="card-image"><img draggable="false"></div></a><div class="card-title"></div><label class="card-favorite"><input type="checkbox" checked><span class="heart"></span></label>';
+    card.querySelector('a').href = item.url;
+    const image = card.querySelector('img');
+    image.src = item.cover_url;
+    image.alt = item.title;
+    card.querySelector('.card-title').textContent = item.title;
+    Object.assign(card.querySelector('.card-favorite').dataset, {
+      id: item.id, type: item.type, slug: section.dataset.category, title: item.title, img: item.cover_url,
+    });
+    return card;
   }
 
   function loadMoreItems(section, container, sentinel) {
@@ -187,29 +193,7 @@ document.addEventListener('DOMContentLoaded', () => {
       })
       .then(data => {
         if (revision !== searchRevision) return;
-        data.items.forEach(item => {
-          const card = document.createElement('div');
-          card.className = 'card draggable';
-          card.draggable = true;
-          card.dataset.id = item.id;
-          card.dataset.mediaType = item.media_type;
-          const type = item.type;
-          const slug = section.dataset.category;
-          
-          card.innerHTML = `
-            <a href="${item.url}" class="card-link" draggable="false">
-              <div class="card-image"><img src="${item.cover_url}" alt="${item.title}" draggable="false"></div>
-            </a>
-            <div class="card-title">${item.title}</div>
-            <label class="card-favorite" data-id="${item.id}" data-type="${type}" data-slug="${slug}" data-title="${item.title}" data-img="${item.cover_url}">
-                <input type="checkbox" checked>
-                <span class="heart"></span>
-            </label>
-          `;
-          
-          // Insert before the sentinel
-          container.insertBefore(card, sentinel);
-        });
+        data.items.forEach(item => container.insertBefore(createFavoriteCard(item, section), sentinel));
 
         section.dataset.hasMore = data.has_more;
         section.dataset.loading = 'false';
@@ -253,20 +237,7 @@ document.addEventListener('DOMContentLoaded', () => {
             insertionPoint = card.nextElementSibling;
             return;
           }
-          card = document.createElement('div');
-          card.className = 'card draggable';
-          card.draggable = !currentSearch;
-          card.dataset.id = item.id;
-          card.dataset.mediaType = item.media_type;
-          card.innerHTML = '<a class="card-link" draggable="false"><div class="card-image"><img draggable="false"></div></a><div class="card-title"></div><label class="card-favorite"><input type="checkbox" checked><span class="heart"></span></label>';
-          card.querySelector('a').href = item.url;
-          const image = card.querySelector('img');
-          image.src = item.cover_url;
-          image.alt = item.title;
-          card.querySelector('.card-title').textContent = item.title;
-          Object.assign(card.querySelector('.card-favorite').dataset, {
-            id: item.id, type: item.type, slug: section.dataset.category, title: item.title, img: item.cover_url,
-          });
+          card = createFavoriteCard(item, section);
           grid.insertBefore(card, insertionPoint);
         });
         existingCards.forEach((card, id) => {
@@ -364,26 +335,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        // Media unfavoriting keeps the existing behavior.
-        if (!isChecked) {
-            removeFavoriteCard(card);
-
-            // Queue the API request
+        if (!isChecked && type === 'media') {
+            checkbox.disabled = true;
             favoriteQueue = favoriteQueue.then(async () => {
-                try {
-                    if (type === 'media') {
-                        await fetch(`/edit-item/${id}/`, {
-                            method: "POST",
-                            headers: {
-                                "Content-Type": "application/json",
-                                "X-CSRFToken": getCookie("csrftoken"),
-                            },
-                            body: JSON.stringify({ favorite: false }),
-                        });
-                    }
-                } catch (error) {
-                    console.error('Error removing favorite:', error);
-                }
+                await orderSavers.get(card.closest('.favorite-section'))?.flush();
+                await window.collectionUI.request(`/edit-item/${id}/`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+                    body: JSON.stringify({ favorite: false }),
+                });
+                removeFavoriteCard(card);
+            }).catch(error => {
+                checkbox.checked = true;
+                checkbox.disabled = false;
+                ApiFeedback.notify({ error: error.message });
             });
         }
     }

@@ -1,5 +1,4 @@
 from core.services.g_api_errors import ApiError, api_errors, provider_for_request
-import os
 import json
 import logging
 
@@ -18,7 +17,7 @@ from core.services.m_people import (
     delete_favorite_person_and_reorder,
 )
 from core.services.p_person_details import refresh_favorite_person
-from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
+from core.services.g_media_files import MediaFileBatch, image_upload_extension, media_paths, remove_replaced_media_files
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +59,8 @@ def upload_person_image(request):
     if not uploaded_file or not person_id or not person_type:
         return JsonResponse({"error": "Missing required data."}, status=400)
 
-    ext = os.path.splitext(uploaded_file.name)[1].lower()
-    if ext not in [".jpg", ".jpeg", ".png", ".webp", ".gif"]:
-        return JsonResponse({"error": "Unsupported file type."}, status=400)
-
     try:
+        ext = image_upload_extension(uploaded_file)
         selected = favorite_person_queryset(person_type, person_id, request.POST.get('source')).first()
         if selected is None:
             raise FavoritePerson.DoesNotExist
@@ -198,19 +194,20 @@ def assign_media_to_person(request):
         person_type, source = resolve_person_identity(person_type, person_id, data.get('source'))
         if not person_id or not isinstance(media_ids, list) or not media_ids:
             return JsonResponse({'error': 'Select at least one library item.'}, status=400)
-        items = list(MediaItem.objects.filter(pk__in=media_ids))
-        if len(items) != len(set(media_ids)):
-            return JsonResponse({'error': 'One or more library items no longer exist.'}, status=400)
-
-        person = favorite_person_queryset(person_type, person_id, source).first()
-        if person is None:
-            return JsonResponse({'error': 'Favorite this person or character before assigning media.'}, status=400)
-
         with transaction.atomic():
+            person = favorite_person_queryset(person_type, person_id, source).first()
+            if person is None:
+                return JsonResponse({'error': 'Favorite this person or character before assigning media.'}, status=400)
+            items = list(MediaItem.objects.select_for_update().filter(pk__in=media_ids).only('creators'))
+            if len(items) != len(set(media_ids)):
+                return JsonResponse({'error': 'One or more library items no longer exist.'}, status=400)
+
             for item in items:
-                MediaPersonLink.objects.get_or_create(item=item, person=person)
+                links = MediaPersonLink.objects.filter(item=item, person=person)
+                if not links.exists():
+                    links.create(item=item, person=person)
                 if not isinstance(item.creators, list):
-                    item.creators = []
+                    item.creators = [item.creators] if isinstance(item.creators, str) and item.creators else []
                 if person.name not in item.creators:
                     item.creators.append(person.name)
                     item.save(update_fields=['creators'])
@@ -226,17 +223,15 @@ def remove_assigned_media(request):
         data = json.loads(request.body)
         link_id = data.get('link_id')
         
-        # Get the link and related data before deleting it
-        link = MediaPersonLink.objects.get(id=link_id)
-        item = link.item
-        person_name = link.person.name
-        
-        # Remove the person's name from the item's creators list if it exists
-        if isinstance(item.creators, list) and person_name in item.creators:
-            item.creators.remove(person_name)
-            item.save(update_fields=['creators'])
-            
-        link.delete()
+        with transaction.atomic():
+            link = MediaPersonLink.objects.select_related('person').get(id=link_id)
+            item = MediaItem.objects.select_for_update().only('creators').get(pk=link.item_id)
+            person_name = link.person.name
+            link.delete()
+            if (isinstance(item.creators, list) and person_name in item.creators
+                    and not MediaPersonLink.objects.filter(item=item, person__name=person_name).exists()):
+                item.creators.remove(person_name)
+                item.save(update_fields=['creators'])
         return JsonResponse({'success': True})
     except Exception as e:
         return JsonResponse({'error': str(e)}, status=400)

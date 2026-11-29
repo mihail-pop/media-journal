@@ -917,7 +917,7 @@ def music_api(request):
         from core.services.m_music import youtube_video_id
 
         videos = MusicVideo.objects.only('item_id', 'url', 'position').order_by('position', '-is_favorite', 'date_added', 'pk')
-        items = queryset.only('title', 'favorite', 'source', 'provider_ids').prefetch_related(
+        items = queryset.only('title', 'favorite', 'source', 'provider_ids', 'status').prefetch_related(
             Prefetch('music_videos', queryset=videos, to_attr='queue_videos'),
         )
         playlist = []
@@ -926,7 +926,7 @@ def music_api(request):
                 video_id = youtube_video_id(video.url)
                 if video_id:
                     playlist.append({'video_id': video_id, 'item_id': item.pk, 'title': item.title,
-                                     'is_favorite': item.favorite, 'source_id': item.source_id})
+                                     'is_favorite': item.favorite, 'source_id': item.source_id, 'status': item.status})
                     break
         return JsonResponse({'videos': playlist})
 
@@ -1315,10 +1315,7 @@ def history_api(request):
     else:
         queryset = queryset.order_by("-date_added", Lower("title"), "title", "pk")
 
-    start = (page - 1) * page_size
-    items = list(queryset[start:start + page_size + 1])
-    has_more = len(items) > page_size
-    items = items[:page_size]
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:

@@ -91,12 +91,6 @@ def export_archive(task):
                             task.details = f'{file_count:,} files found'
 
                 check_cancelled(task)
-                if expected_media:
-                    example = min(path.relative_to(root).as_posix() for path in expected_media)
-                    raise ValueError(
-                        f'Backup is missing {len(expected_media)} local media file(s) referenced by the library. '
-                        f'For example: {example}. Restore or replace the missing files, then try again.'
-                    )
                 total = file_count + 2
                 _report_progress(task, 2, total, 'Archiving')
                 files.seek(0)
@@ -113,7 +107,7 @@ def export_archive(task):
                     except FileNotFoundError:
                         # A failed concurrent upload can disappear after the file scan.
                         if resolved in referenced:
-                            raise
+                            expected_media.add(resolved)
                     else:
                         archived_count += 1
                     _report_progress(task, index, total, 'Archiving')
@@ -122,6 +116,10 @@ def export_archive(task):
                     'format_version': 2, 'models': counts, 'file_count': archived_count,
                     'datetime_precision': 'microseconds',
                 }))
+        return {
+            'missing_images': len(expected_media),
+            'missing_examples': sorted(path.relative_to(root).as_posix() for path in expected_media)[:8],
+        }
     except BaseException:
         if result_path:
             try:

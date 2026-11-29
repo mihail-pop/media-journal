@@ -807,7 +807,8 @@ function showProgressModal(title) {
   cancelBtn.textContent = 'Cancel';
   statusText.style.whiteSpace = '';
   statusText.style.overflowWrap = '';
-  let pollInterval = null;
+  let pollTimer = null;
+  let pollController = null;
   let currentTaskId = null;
   let uploadCancel = null;
   let stopped = false;
@@ -829,8 +830,21 @@ function showProgressModal(title) {
     setTimeout(() => {
       modal.style.display = 'none';
     }, 300);
-    if (pollInterval) clearInterval(pollInterval);
+    clearTimeout(pollTimer);
+    pollController?.abort();
   };
+
+  function downloadBackup(taskId, retrySeconds) {
+    const url = `/backup/download/${taskId}/`;
+    const retryLink = document.getElementById('backup-retry-link');
+    if (retryLink && retrySeconds > 0) {
+      retryLink.href = url;
+      retryLink.hidden = false;
+      clearTimeout(backupRetryTimeout);
+      backupRetryTimeout = setTimeout(() => { retryLink.hidden = true; }, retrySeconds * 1000);
+    }
+    window.location.href = url;
+  }
 
   cancelBtn.onclick = () => {
     if (currentTaskId) {
@@ -864,87 +878,89 @@ function showProgressModal(title) {
       message = 'Starting…';
       details = '';
       renderStatus();
-      pollInterval = setInterval(() => {
-        fetch(`/backup/status/${taskId}/`)
-          .then(res => res.json())
-          .then(data => {
-            if (stopped) return;
-            if (data.error) {
-              clearInterval(pollInterval);
-              closeModal();
-              if (data.api_error) ApiFeedback.notify(data.api_error);
-              else alert("Error: " + data.error);
-              return;
-            }
-
-            progressBar.style.width = `${data.progress}%`;
-            
-            message = data.message || 'Processing';
-            details = data.details || '';
-            renderStatus();
-
-            if (data.status === 'completed') {
-              if (data.failed_count > 0) {
-                clearInterval(pollInterval);
-                closeModal();
-                ApiFeedback.notify({
-                  ...(data.api_error || {}),
-                  error: `${data.failed_count} item${data.failed_count === 1 ? '' : 's'} could not be refreshed.`,
-                });
-                return;
-              }
-              clearInterval(pollInterval);
-              clearInterval(elapsedTimer);
-              statusText.textContent = "Completed!";
-              progressBar.style.width = '100%';
-
-              const warnings = data.restore_warnings;
-              if (warnings?.missing_images || warnings?.file_shortfall) {
-                const missing = warnings.missing_images;
-                const examples = warnings.missing_examples || [];
-                const count = missing || warnings.file_shortfall;
-                const affected = missing ? 'image' : 'file';
-                const lines = [`Backup restored with ${count} missing ${affected}${count === 1 ? '' : 's'}.`];
-                if (examples.length) lines.push('', ...examples);
-                if (missing > examples.length) lines.push(`And ${missing - examples.length} more.`);
-                statusText.style.whiteSpace = 'pre-line';
-                statusText.style.overflowWrap = 'anywhere';
-                statusText.textContent = lines.join('\n');
-                cancelBtn.textContent = 'Close';
-                cancelBtn.onclick = () => window.location.reload();
-                return;
-              }
-              
-              setTimeout(() => {
-                closeModal();
-                if (isDownload) {
-                  const url = `/backup/download/${taskId}/`;
-                  const retryLink = document.getElementById('backup-retry-link');
-                  if (retryLink && data.download_retry_seconds > 0) {
-                    retryLink.href = url;
-                    retryLink.hidden = false;
-                    clearTimeout(backupRetryTimeout);
-                    backupRetryTimeout = setTimeout(() => { retryLink.hidden = true; }, data.download_retry_seconds * 1000);
-                  }
-                  window.location.href = url;
-                } else {
-                  showNotification(successMsg);
-                  setTimeout(() => window.location.reload(), 1000);
-                }
-              }, 800);
-            } else if (data.status === 'cancelled' || data.status === 'error') {
-              clearInterval(pollInterval);
-              closeModal();
-              if (data.status === 'error') alert("Process failed: " + data.error);
-            }
-          })
-          .catch(err => {
-            if (stopped) return;
-            console.error(err);
-            clearInterval(pollInterval);
+      const poll = async () => {
+        if (stopped) return;
+        pollController = new AbortController();
+        const timeout = setTimeout(() => pollController.abort(), 10000);
+        let data;
+        try {
+          const response = await fetch(`/backup/status/${taskId}/`, { cache: 'no-store', signal: pollController.signal });
+          if (stopped) return;
+          if (response.status === 404) {
             closeModal();
+            alert('This task is no longer available. The server may have restarted.');
+            return;
+          }
+          if (!response.ok) throw new Error('Could not check task progress.');
+          data = await response.json();
+          if (!data?.status) throw new Error('Invalid task status.');
+        } catch (error) {
+          if (stopped) return;
+          message = 'Reconnecting…';
+          details = '';
+          renderStatus();
+          pollTimer = setTimeout(poll, 2000);
+          return;
+        } finally {
+          clearTimeout(timeout);
+          pollController = null;
+        }
+        if (stopped) return;
+
+        if (data.error || data.status === 'error' || data.status === 'cancelled') {
+          closeModal();
+          if (data.api_error) ApiFeedback.notify(data.api_error);
+          else if (data.status !== 'cancelled') alert(data.error || 'The task failed.');
+          return;
+        }
+        progressBar.style.width = `${data.progress}%`;
+        message = data.message || 'Processing';
+        details = data.details || '';
+        renderStatus();
+        if (data.status !== 'completed') {
+          pollTimer = setTimeout(poll, 1000);
+          return;
+        }
+        if (data.failed_count > 0) {
+          closeModal();
+          ApiFeedback.notify({
+            ...(data.api_error || {}),
+            error: `${data.failed_count} item${data.failed_count === 1 ? '' : 's'} could not be refreshed.`,
           });
-      }, 1000);
+          return;
+        }
+
+        currentTaskId = null;
+        clearInterval(elapsedTimer);
+        statusText.textContent = 'Completed!';
+        progressBar.style.width = '100%';
+        const warnings = isDownload ? data.export_warnings : data.restore_warnings;
+        const count = warnings?.missing_images || warnings?.file_shortfall;
+        if (count) {
+          const examples = warnings.missing_examples || [];
+          const affected = warnings.missing_images ? 'image' : 'file';
+          const lines = [`Backup ${isDownload ? 'created' : 'restored'} with ${count} missing ${affected}${count === 1 ? '' : 's'}.`];
+          if (examples.length) lines.push('', ...examples);
+          if (count > examples.length && examples.length) lines.push(`And ${count - examples.length} more.`);
+          statusText.style.whiteSpace = 'pre-line';
+          statusText.style.overflowWrap = 'anywhere';
+          statusText.textContent = lines.join('\n');
+          cancelBtn.textContent = 'Close';
+          cancelBtn.onclick = isDownload ? closeModal : () => window.location.reload();
+          if (isDownload) downloadBackup(taskId, data.download_retry_seconds);
+          return;
+        }
+
+        pollTimer = setTimeout(() => {
+          closeModal();
+          if (isDownload) downloadBackup(taskId, data.download_retry_seconds);
+          else {
+            showNotification(successMsg);
+            setTimeout(() => window.location.reload(), 1000);
+          }
+        }, 800);
+      };
+      pollTimer = setTimeout(poll, 1000);
     },
     close: closeModal
   };

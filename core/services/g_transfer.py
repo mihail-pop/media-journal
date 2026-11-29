@@ -284,11 +284,21 @@ def normalize(raw, config):
     result = {'title': str(mapped.get('title', '')).strip(), 'media_type': kind, 'status': status, 'provider_ids': {}}
     if len(result['title']) > 300:
         raise ValueError('Title is longer than 300 characters.')
-    for field in ('notes', 'overview', 'release_date'):
+    for field in ('notes', 'overview'):
         if field in mapped:
             result[field] = str(mapped[field])
-    if len(result.get('release_date', '')) > 20:
-        raise ValueError('Release date is longer than 20 characters.')
+    release_date = str(mapped.get('release_date', '')).strip()
+    if release_date:
+        if re.fullmatch(r'[0-9]{4}', release_date):
+            release_date += '-01-01'
+        elif re.fullmatch(r'[0-9]{4}-[0-9]{2}', release_date):
+            release_date += '-01'
+        if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', release_date):
+            raise ValueError('Release date must use YYYY, YYYY-MM or YYYY-MM-DD.')
+        try:
+            result['release_date'] = datetime.strptime(release_date, '%Y-%m-%d').date().isoformat()
+        except ValueError as error:
+            raise ValueError('Release date is invalid.') from error
     for field in ('creators', 'genres', 'collections'):
         if field in mapped:
             result[field] = _list(mapped[field], config['list_separator'])

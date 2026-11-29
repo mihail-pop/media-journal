@@ -115,7 +115,6 @@ urlpatterns = [
     path('api/toggle_favorite_person/', views.toggle_favorite_person_view, name='toggle_favorite_person'),
     path('api/refresh_favorite_person/', views.refresh_favorite_person_view, name='refresh_favorite_person'),
     path('api/upload_person_image/', views.upload_person_image, name='upload_person_image'),
-    path('api/load-more-cast/', views.load_more_cast, name='load_more_cast'),
     path("api/delete_favorite_person/<int:person_id>/", views.delete_favorite_person, name="delete_favorite_person"),
     path('api/favorite-persons/reorder/', views.update_favorite_person_order, name='favorite_person_reorder'),
     path('api/favorite-media/reorder/', views.update_favorite_media_order, name='favorite_media_reorder'),

@@ -1,4 +1,3 @@
-import os
 import json
 import uuid
 import datetime
@@ -17,8 +16,8 @@ from core.models import MediaItem, Collection, AppSettings
 from core.services.g_activity import item_activity_state, record_item_activity
 from core.services.g_collections import collection_ids, set_media_collections
 from core.services.g_item_save import provider_items
-from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files, stored_media_paths
-from core.services.g_utils import display_to_rating, rating_to_display, rating_from_edit
+from core.services.g_media_files import MediaFileBatch, image_upload_extension, media_paths, remove_replaced_media_files, stored_media_paths
+from core.services.g_utils import display_to_rating, rating_to_display, rating_from_edit, submitted_rating_mode
 from core.services.m_books import save_openlib_item
 from core.services.m_games import save_igdb_item
 from core.services.m_music import save_musicbrainz_item
@@ -146,7 +145,7 @@ def _create_custom_item(request, files):
             upload = request.FILES.get(field)
             if not upload:
                 return ""
-            extension = os.path.splitext(upload.name)[1] or '.jpg'
+            extension = image_upload_extension(upload)
             return files.save_upload(f'{folder}/{source}_{media_type}_{custom_id}{extension}', upload)
 
         cover_url = save_custom_image('cover_image', 'posters')
@@ -169,6 +168,7 @@ def _create_custom_item(request, files):
             except Exception:
                 rating_mode = "faces"
                 
+            rating_mode = submitted_rating_mode(request.POST.get('rating_mode'), rating_mode)
             display_value_int = parse_int(personal_rating_input)
             if display_value_int is not None:
                 rating_val = display_to_rating(display_value_int, rating_mode)
@@ -281,6 +281,8 @@ def _create_custom_item(request, files):
             }
         })
 
+    except ValueError as error:
+        return JsonResponse({"success": False, "error": str(error)}, status=400)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -339,7 +341,7 @@ def _edit_metadata(request, item_id, files):
             ):
                 upload = request.FILES.get(upload_name)
                 if upload:
-                    extension = os.path.splitext(upload.name)[1] or '.jpg'
+                    extension = image_upload_extension(upload)
                     setattr(item, field, files.save_upload(f'{folder}/item_{item_id}{extension}', upload))
 
             update_fields = [field for field in ('title', 'release_date', 'overview', 'genres', 'creators')
@@ -365,6 +367,8 @@ def _edit_metadata(request, item_id, files):
                 files.keep_on_commit(stored_media_paths(current))
                 transaction.on_commit(lambda: remove_replaced_media_files(old_images), robust=True)
             return JsonResponse({"success": True})
+        except ValueError as error:
+            return JsonResponse({"success": False, "error": str(error)}, status=400)
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -431,7 +435,9 @@ def edit_item(request, item_id):
             # --- Handle personal_rating FIRST to know if it changed ---
             rating_changed = False
             if "personal_rating" in data:
-                rating_mode = app_settings.rating_mode if app_settings else "faces"
+                rating_mode = submitted_rating_mode(
+                    data.get('rating_mode'), app_settings.rating_mode if app_settings else 'faces',
+                )
 
                 try:
                     new_rating = rating_from_edit(data["personal_rating"], rating_mode, item.personal_rating)
@@ -527,27 +533,7 @@ def edit_item(request, item_id):
                 item.notes = data["notes"]
 
             if "favorite" in data:
-                new_favorite_status = data["favorite"] in ["true", "on", True]
-                
-                # Only run logic if the favorite status actually changed
-                if item.favorite != new_favorite_status:
-                    if new_favorite_status:
-                        # Adding to favorites: put at the end
-                        max_pos = MediaItem.objects.filter(favorite=True).aggregate(Max('favorite_position'))['favorite_position__max']
-                        item.favorite_position = (max_pos or 0) + 1
-                    else:
-                        # Removing from favorites: clear position and reorder the rest
-                        old_pos = item.favorite_position
-                        item.favorite_position = None
-                        
-                        if old_pos is not None:
-                            # Shift all items that were AFTER this one down by 1 to close the gap
-                            MediaItem.objects.filter(
-                                favorite=True, 
-                                favorite_position__gt=old_pos
-                            ).update(favorite_position=F('favorite_position') - 1)
-                            
-                item.favorite = new_favorite_status
+                _set_item_favorite(item, data["favorite"] in ["true", "on", True])
 
             if app_settings and app_settings.show_collections_field:
                 if 'collections' in data:
@@ -720,6 +706,21 @@ def get_item(request, item_id):
         return JsonResponse({"success": False, "error": "Item not found"})
 
 
+def _set_item_favorite(item, favorite):
+    if favorite == item.favorite:
+        return
+    favorites = MediaItem.objects.filter(favorite=True)
+    if favorite:
+        item.favorite_position = (favorites.aggregate(last=Max('favorite_position'))['last'] or 0) + 1
+    else:
+        if item.favorite_position is not None:
+            favorites.filter(favorite_position__gt=item.favorite_position).update(
+                favorite_position=F('favorite_position') - 1,
+            )
+        item.favorite_position = None
+    item.favorite = favorite
+
+
 # Youtube Player favorite/unfavorite
 @ensure_csrf_cookie
 @require_POST
@@ -729,24 +730,11 @@ def toggle_music_favorite(request):
         item_id = data.get("item_id")
         new_favorite_status = bool(data.get("favorite"))
 
-        item = MediaItem.objects.get(id=item_id)
-        
-        if item.favorite != new_favorite_status:
-            if new_favorite_status:
-                max_pos = MediaItem.objects.filter(favorite=True).aggregate(Max('favorite_position'))['favorite_position__max']
-                item.favorite_position = (max_pos or 0) + 1
-            else:
-                old_pos = item.favorite_position
-                item.favorite_position = None
-                
-                if old_pos is not None:
-                    MediaItem.objects.filter(
-                        favorite=True, 
-                        favorite_position__gt=old_pos
-                    ).update(favorite_position=F('favorite_position') - 1)
-                    
-            item.favorite = new_favorite_status
-            item.save(update_fields=['favorite', 'favorite_position'])
+        with transaction.atomic():
+            item = MediaItem.objects.select_for_update().get(id=item_id)
+            if item.favorite != new_favorite_status:
+                _set_item_favorite(item, new_favorite_status)
+                item.save(update_fields=['favorite', 'favorite_position'])
 
         return JsonResponse({"success": True})
     except MediaItem.DoesNotExist:

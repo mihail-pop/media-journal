@@ -104,7 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
       optionEl.className = `h-select-option ${wrapperId}-option`;
       optionEl.dataset.value = opt.value;
       optionEl.dataset.title = getTitle(opt);
-      optionEl.innerHTML = `<span>${getTitle(opt)}</span><span class="${wrapperId}-check">✕</span>`;
+      optionEl.innerHTML = `<span>${escapeHtml(getTitle(opt))}</span><span class="${wrapperId}-check">✕</span>`;
       
       optionEl.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -131,7 +131,7 @@ document.addEventListener("DOMContentLoaded", () => {
       currentSelection.forEach(item => {
         const tag = document.createElement('div');
         tag.className = 'genre-tag';
-        tag.innerHTML = `<span>${getTitle(item)}</span><span class="remove-tag">✕</span>`;
+        tag.innerHTML = `<span>${escapeHtml(getTitle(item))}</span><span class="remove-tag">✕</span>`;
         tag.querySelector('.remove-tag').addEventListener('click', (e) => {
           e.stopPropagation();
           toggleItem(item);
@@ -762,10 +762,18 @@ document.addEventListener("DOMContentLoaded", () => {
       if (currentCollections.length > 0) params.append('collections', currentCollections.map(c => c.value).join(','));
       const historyCacheVersion = sessionStorage.getItem('cacheVersion_history');
       if (historyCacheVersion) params.append('_v', historyCacheVersion);
-      const response = await fetch(`/api/history/?${params}`, { signal: request.controller.signal });
-      const data = await response.json();
-      if (version !== requestVersion || request.controller.signal.aborted) return null;
-      if (!response.ok) throw new Error(data.error || 'Unable to load history.');
+      const fetched = [];
+      let data;
+      for (let firstPage = options.refreshLoaded ? 1 : page; firstPage <= page; firstPage += 20) {
+        params.set('page', Math.min(page, firstPage + 19));
+        if (options.refreshLoaded) params.set('first_page', firstPage);
+        const response = await fetch(`/api/history/?${params}`, { signal: request.controller.signal });
+        data = await response.json();
+        if (version !== requestVersion || request.controller.signal.aborted) return null;
+        if (!response.ok || !Array.isArray(data.items)) throw new Error(data.error || 'Unable to load history.');
+        fetched.push(...data.items);
+        if (!data.has_more) break;
+      }
       if (options.rewind) {
         if (!rewindRunning || options.generation !== rewindGeneration) return null;
         if (data.rewind_exhausted) return data;
@@ -773,10 +781,13 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!parts) throw new Error('Invalid activity date in rewind response.');
         applyActivityDate({ year: parts[1], month: parts[2], day: parts[3] }, true);
       }
-      if (reset) allItems = data.items || [];
+      const anchor = options.refreshLoaded && [...cardView.children].find(card =>
+        card.dataset.id !== String(options.updatedId) && card.getBoundingClientRect().bottom > 0);
+      const anchorTop = anchor && anchor.getBoundingClientRect().top;
+      if (reset) allItems = fetched;
       else {
         const existingMap = new Map(allItems.map((item, index) => [String(item.id), index]));
-        for (const item of data.items || []) {
+        for (const item of fetched) {
           const id = String(item.id);
           if (existingMap.has(id)) allItems[existingMap.get(id)] = item;
           else {
@@ -788,6 +799,10 @@ document.addEventListener("DOMContentLoaded", () => {
       hasMore = data.has_more;
       currentPage = data.page;
       renderItems();
+      if (anchor) {
+        const replacement = cardView.querySelector(`[data-id="${anchor.dataset.id}"]`);
+        if (replacement) window.scrollBy({ top: replacement.getBoundingClientRect().top - anchorTop, behavior: 'instant' });
+      }
       return data;
     } catch (error) {
       if (error.name !== 'AbortError' && version === requestVersion) {
@@ -818,145 +833,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function replaceHistoryItem(item) {
-    try {
-      // Edit responses also include a form display score; sorting/rendering use the stored score.
-      if (Object.hasOwn(item, 'personal_rating_raw')) item = { ...item, personal_rating: item.personal_rating_raw };
-      sessionStorage.setItem('cacheVersion_history', Date.now().toString());
-      const id = String(item.id);
-
-      const idx = allItems.findIndex(i => String(i.id) === id);
-      if (idx !== -1) {
-        allItems[idx] = item;
-      } else {
-        allItems.unshift(item);
-      }
-
-      function matchesFilters(it) {
-        if (!it) return false;
-        
-        if (currentTypes.length > 0) {
-          const typeMatches = currentTypes.find(t => t.value === it.media_type);
-          if (currentFilterMode === 'include' && !typeMatches) return false;
-          if (currentFilterMode === 'exclude' && typeMatches) return false;
-        }
-
-        if (currentStatuses.length > 0) {
-          const statusMatches = currentStatuses.find(s => s.value === it.status);
-          if (currentFilterMode === 'include' && !statusMatches) return false;
-          if (currentFilterMode === 'exclude' && statusMatches) return false;
-        }
-
-        const activityDate = resolveActivityDate();
-        if (activityDate && (activityDate.year || activityDate.month || activityDate.day)) {
-          const [year, month, day] = String(it.date_added || '').slice(0, 10).split('-').map(Number);
-          if ((activityDate.year && year !== activityDate.year) ||
-              (activityDate.month && month !== activityDate.month) ||
-              (activityDate.day && day !== activityDate.day)) return false;
-        }
-
-        if (releaseYear) {
-          if (!it.release_date || !it.release_date.startsWith(String(releaseYear))) return false;
-        }
-
-        if (searchQuery && searchQuery.trim()) {
-          const q = searchQuery.trim().toLowerCase();
-          if (!(String(it.title || '').toLowerCase().includes(q))) return false;
-        }
-        
-        return true;
-      }
-
-      if (!matchesFilters(item)) {
-        document.querySelectorAll(`.card[data-id="${id}"]`).forEach(n => n.remove());
-        allItems = allItems.filter(i => String(i.id) !== id);
-        return;
-      }
-
-      if (!item.date_formatted && item.date_added) {
-        try {
-          const d = new Date(item.date_added);
-          item.date_formatted = d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-        } catch (e) {
-          item.date_formatted = '';
-        }
-      }
-
-      if (!item.url) {
-        if (item.source === "tmdb" && item.media_type === "tv" && item.source_id && item.source_id.includes("_s")) {
-          const parts = item.source_id.split("_s");
-          item.url = `/tmdb/season/${parts[0]}/${parts[1]}/`;
-        } else if (item.source === "tmdb" && (item.media_type === "movie" || item.media_type === "tv")) {
-          item.url = `/tmdb/${item.media_type}/${item.source_id}/`;
-        } else if (item.media_type === "anime" || item.media_type === "manga") {
-          item.url = `/${item.source}/${item.media_type}/${item.source_id}/`;
-        } else if (item.source === "igdb" && item.media_type === "game") {
-          item.url = `/igdb/game/${item.source_id}/`;
-        } else if (item.source === "openlib" && item.media_type === "book") {
-          item.url = `/openlib/book/${item.source_id}/`;
-        } else if (item.source === "musicbrainz" && item.media_type === "music") {
-          item.url = `/musicbrainz/music/${item.source_id}/`;
-        } else {
-          item.url = "#";
-        }
-      }
-
-      document.querySelectorAll(`.card[data-id="${id}"]`).forEach(n => n.remove());
-      const newEl = createCardElement(item);
-
-      const cards = Array.from(cardView.querySelectorAll('.card'));
-      let inserted = false;
-      for (const c of cards) {
-        const cid = String(c.dataset.id);
-        const ci = allItems.find(i => String(i.id) === cid);
-        if (!ci) continue;
-        
-        let cmp = 0;
-        if (sortBy === 'title') {
-            cmp = String(item.title || '').localeCompare(String(ci.title || ''));
-        } else if (sortBy === 'release_date') {
-            const a = item.release_date ? new Date(item.release_date).getTime() : 0;
-            const b = ci.release_date ? new Date(ci.release_date).getTime() : 0;
-            cmp = a - b;
-            if (cmp === 0) cmp = String(item.title || '').localeCompare(String(ci.title || ''));
-        } else if (sortBy === 'rating') {
-            const a = item.personal_rating || 0;
-            const b = ci.personal_rating || 0;
-            cmp = a - b;
-            if (cmp === 0) cmp = String(item.title || '').localeCompare(String(ci.title || ''));
-        } else {
-            const a = item.date_added ? new Date(item.date_added).getTime() : 0;
-            const b = ci.date_added ? new Date(ci.date_added).getTime() : 0;
-            cmp = a - b;
-            if (cmp === 0) cmp = String(item.title || '').localeCompare(String(ci.title || ''));
-        }
-        
-        const shouldInsertBefore = (sortOrder === 'desc' ? cmp > 0 : cmp < 0);
-        if (shouldInsertBefore) {
-          cardView.insertBefore(newEl, c);
-          inserted = true;
-          break;
-        }
-      }
-      if (!inserted) cardView.appendChild(newEl);
-    } catch (e) {
-      console.error('replaceHistoryItem error', e);
-    }
+  function refreshHistoryItems(id) {
+    sessionStorage.setItem('cacheVersion_history', Date.now().toString());
+    return loadItems(currentPage, true, { refreshLoaded: true, updatedId: id });
   }
 
-  function removeHistoryItem(id) {
-    try {
-      sessionStorage.setItem('cacheVersion_history', Date.now().toString());
-      const sid = String(id);
-      document.querySelectorAll(`.card[data-id="${sid}"]`).forEach(n => n.remove());
-      allItems = allItems.filter(i => String(i.id) !== sid);
-    } catch (e) {
-      console.error('removeHistoryItem error', e);
-    }
-  }
-
-  window.removeHistoryItem = removeHistoryItem;
-  window.replaceHistoryItem = replaceHistoryItem;
+  window.removeHistoryItem = refreshHistoryItems;
+  window.replaceHistoryItem = item => refreshHistoryItems(item.id);
 
   let ratingMode = document.body.getAttribute('data-rating-mode') || 'faces';
 
@@ -1019,26 +902,26 @@ document.addEventListener("DOMContentLoaded", () => {
     card.dataset.coverUrl = item.cover_url;
     card.dataset.bannerUrl = item.banner_url;
     
-    let dynamicText = item.date_formatted;
+    let dynamicText = escapeHtml(item.date_formatted);
     if (sortBy === 'release_date') {
-      dynamicText = formatDateString(item.release_date);
+      dynamicText = escapeHtml(formatDateString(item.release_date));
     } else if (sortBy === 'rating') {
       dynamicText = getRatingHtml(item.personal_rating);
     }
     
     card.innerHTML = `
-      <a href="${item.url}" class="card-link">
+      <a href="${escapeHtml(item.url)}" class="card-link">
         <div class="card-image">
-          <img src="${item.cover_url}" alt="${item.title}" loading="lazy">
+          <img src="${escapeHtml(item.cover_url)}" alt="${escapeHtml(item.title)}" loading="lazy">
         </div>
         <div class="card-title-overlay">
-          <span class="card-title">${item.title}</span>
+          <span class="card-title">${escapeHtml(item.title)}</span>
           <div class="card-date">
             ${dynamicText}
           </div>
         </div>
       </a>
-      <div class="status-overlay status-${item.status}"></div>
+      <div class="status-overlay status-${escapeHtml(item.status)}"></div>
       <button class="edit-card-btn">⋯</button>
     `;
     
@@ -1147,9 +1030,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cardView.style.opacity = '0';
     
     async function loadUpToPage() {
-      for (let i = 1; i <= savedPage; i++) {
-        await loadItems(i, i === 1);
-      }
+      await loadItems(savedPage, true, { refreshLoaded: true });
       window.scrollTo(0, savedScroll);
       document.documentElement.style.visibility = 'visible';
       cardView.style.opacity = '1';

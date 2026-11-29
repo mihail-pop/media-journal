@@ -481,13 +481,13 @@ const statusLabelsMap = {
     const imgAlt = item.cover_url ? item.title : item.media_type;
 
     card.innerHTML = `
-      <a href="${linkUrl}" class="card-link">
+      <a href="${escapeHtml(linkUrl)}" class="card-link">
         <div class="card-image">
-          <img src="${coverSrc}" alt="${imgAlt}" loading="lazy">
+          <img src="${escapeHtml(coverSrc)}" alt="${escapeHtml(imgAlt)}" loading="lazy">
           ${repeatHtml}
         </div>
         <div class="card-title-overlay">
-          <span class="card-title">${item.title}</span>
+          <span class="card-title">${escapeHtml(item.title)}</span>
           <div class="card-meta-row">
             ${progressHtml}
             ${ratingHtml}
@@ -500,11 +500,6 @@ const statusLabelsMap = {
     
     return card;
   }
-
-function escapeJournalMeta(value) {
-  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 
 function parseJournalContent(html) {
   if(!html) return '';
@@ -540,22 +535,22 @@ function getDetailedJournalHtml(item) {
             const spoilerClass = log.is_spoiler ? 'log-spoiler-blur' : '';
             
             // Build pills
-            let pillsHtml = `<span class="entry-meta-pill type-pill">${escapeJournalMeta(log.title || 'Log')}</span>`;
-            pillsHtml += `<span class="entry-meta-pill date-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> ${escapeJournalMeta(log.activity_date)}</span>`;
+            let pillsHtml = `<span class="entry-meta-pill type-pill">${escapeHtml(log.title || 'Log')}</span>`;
+            pillsHtml += `<span class="entry-meta-pill date-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> ${escapeHtml(log.activity_date)}</span>`;
             
             if (log.progress_start !== null && log.progress_start !== undefined && log.progress_start !== "") {
                 let unit = log.progress_unit || 'Unit';
                 unit = unit.charAt(0).toUpperCase() + unit.slice(1);
                 if (log.progress_end !== null && log.progress_end !== undefined && log.progress_end !== '') {
                     if (!unit.endsWith('s')) unit += 's';
-                    pillsHtml += `<span class="entry-meta-pill progress-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg> ${escapeJournalMeta(unit)} ${escapeJournalMeta(log.progress_start)} - ${escapeJournalMeta(log.progress_end)}</span>`;
+                    pillsHtml += `<span class="entry-meta-pill progress-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg> ${escapeHtml(unit)} ${escapeHtml(log.progress_start)} - ${escapeHtml(log.progress_end)}</span>`;
                 } else {
-                    pillsHtml += `<span class="entry-meta-pill progress-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg> ${escapeJournalMeta(unit)} ${escapeJournalMeta(log.progress_start)}</span>`;
+                    pillsHtml += `<span class="entry-meta-pill progress-pill"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg> ${escapeHtml(unit)} ${escapeHtml(log.progress_start)}</span>`;
                 }
             }
             
             if (log.score) {
-                pillsHtml += `<span class="entry-meta-pill score-pill"><span class="entry-score" data-score="${escapeJournalMeta(log.score)}">${getRatingHtml(log.score)}</span></span>`;
+                pillsHtml += `<span class="entry-meta-pill score-pill"><span class="entry-score" data-score="${escapeHtml(log.score)}">${getRatingHtml(log.score)}</span></span>`;
             }
 
             html += `
@@ -563,7 +558,7 @@ function getDetailedJournalHtml(item) {
                     <div class="journal-entry-header">
                         ${pillsHtml}
                     </div>
-                    <div class="journal-entry-body expandable-entry ${spoilerClass}" data-journal-entry="log-${escapeJournalMeta(log.id)}">${formattedLog}</div>
+                    <div class="journal-entry-body expandable-entry ${spoilerClass}" data-journal-entry="log-${escapeHtml(log.id)}">${formattedLog}</div>
                 </div>
             `;
         });
@@ -613,9 +608,9 @@ function createListRowElement(item, isDetailed = false) {
     if (isDetailed) {
       firstCellHtml = `
         <td class="detailed-title-cell">
-          <a href="${linkUrl}">
+          <a href="${escapeHtml(linkUrl)}">
             <div class="mini-card-image">
-              <img src="${coverSrc}" alt="${imgAlt}" loading="lazy">
+              <img src="${escapeHtml(coverSrc)}" alt="${escapeHtml(imgAlt)}" loading="lazy">
             </div>
             <div class="detailed-text-content">
               ${getTitleHtml(item, 'detailed-title')}
@@ -632,7 +627,7 @@ function createListRowElement(item, isDetailed = false) {
     } else {
       firstCellHtml = `
         <td class="simple-title-cell">
-          <a href="${linkUrl}">
+          <a href="${escapeHtml(linkUrl)}">
             ${getTitleHtml(item, 'simple-title')}
             <div class="list-row-actions">
               ${repeatHtml}
@@ -655,7 +650,7 @@ function createListRowElement(item, isDetailed = false) {
 
     // Release Date
     const releaseDate = item.release_date || '';
-    tableHtml += `<td>${releaseDate}</td>`;
+    tableHtml += `<td>${escapeHtml(releaseDate)}</td>`;
 
     // Add columns based on media type
     if (mediaType === 'tvshows') {
@@ -736,7 +731,7 @@ function createListRowElement(item, isDetailed = false) {
   }
 
   function getTitleHtml(item, titleClass) {
-    const title = `<span class="${titleClass}">${item.title}</span>`;
+    const title = `<span class="${titleClass}">${escapeHtml(item.title)}</span>`;
     if (item.status !== 'ongoing' || hasEpisodeProgress(item)) return title;
     return `<span class="quick-progress-title">${title}${getQuickProgressHtml(item, 'complete', '')}</span>`;
   }
@@ -1219,7 +1214,7 @@ updateSortButtons();
       const option = document.createElement('div');
       option.className = 'custom-option genre-option';
       option.dataset.value = genre;
-      option.innerHTML = `<span>${genre}</span><span class="genre-check">✕</span>`;
+      option.innerHTML = `<span>${escapeHtml(genre)}</span><span class="genre-check">✕</span>`;
       
       option.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1251,7 +1246,7 @@ updateSortButtons();
       currentGenres.forEach(genre => {
         const tag = document.createElement('div');
         tag.className = 'genre-tag';
-        tag.innerHTML = `<span>${genre}</span><span class="remove-tag">✕</span>`;
+        tag.innerHTML = `<span>${escapeHtml(genre)}</span><span class="remove-tag">✕</span>`;
         tag.querySelector('.remove-tag').addEventListener('click', (e) => {
           e.stopPropagation();
           toggleGenre(genre);
@@ -1424,7 +1419,7 @@ updateSortButtons();
       currentCollections.forEach(col => {
         const tag = document.createElement('div');
         tag.className = 'genre-tag';
-        tag.innerHTML = `<span>${col.title}</span><span class="remove-tag">✕</span>`;
+        tag.innerHTML = `<span>${escapeHtml(col.title)}</span><span class="remove-tag">✕</span>`;
         tag.querySelector('.remove-tag').addEventListener('click', (e) => {
           e.stopPropagation();
           toggleCollection(col.id, col.title);
@@ -1801,7 +1796,7 @@ updateSortButtons();
   });
   
 // Extracts the currently filtered items into a clean YouTube playlist
-  window.getFilteredMusicPlaylist = async function() {
+  window.getFilteredMusicPlaylist = async function({ signal } = {}) {
       const params = new URLSearchParams({
           status: currentStatus,
           search: currentSearch,
@@ -1813,42 +1808,60 @@ updateSortButtons();
       if (currentCollections.length > 0) params.append('collections', currentCollections.map(c => c.id).join(','));
 
       params.set('playlist', '1');
-      const response = await fetch(`/api/music/?${params}`);
+      const response = await fetch(`/api/music/?${params}`, { signal });
       if (!response.ok) throw new Error('Unable to load the filtered playlist.');
       const data = await response.json();
       if (!Array.isArray(data.videos)) throw new Error('Invalid playlist response.');
       return data.videos;
   };
 
+  let pendingListPlayback;
   // Called when clicking the specific '▶' button on an item card
   window.playContextPlaylist = async function(startItemId) {
+      pendingListPlayback?.();
+      const controller = new AbortController();
+      const isCurrentRequest = window.beginMusicPlaylistRequest?.();
       // Open a remembered pop-out during the click, before the asynchronous fetch.
       if (window.prepareMusicPlayerWindow) window.prepareMusicPlayerWindow();
       const btnList = document.querySelectorAll(`.card[data-id="${startItemId}"] .play-card-btn, .list-row[data-id="${startItemId}"] .play-card-btn`);
       const playSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`;
       const loadingSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite"/></path></svg>`;
       
+      const restoreButtons = () => btnList.forEach(btn => btn.innerHTML = playSvg);
       btnList.forEach(btn => btn.innerHTML = loadingSvg);
+      pendingListPlayback = () => {
+          controller.abort();
+          restoreButtons();
+      };
 
       try {
-          const contextPlaylist = await window.getFilteredMusicPlaylist();
+          const contextPlaylist = await window.getFilteredMusicPlaylist({ signal: controller.signal });
+          if (controller.signal.aborted || isCurrentRequest?.() === false) return;
 
           if (contextPlaylist.length === 0) {
               alert("No playable YouTube videos found in the current list.");
               return;
           }
 
-          let startIndex = contextPlaylist.findIndex(v => v.item_id == startItemId);
-          if (startIndex === -1) startIndex = 0; 
+          const startIndex = contextPlaylist.findIndex(v => String(v.item_id) === String(startItemId));
+          if (startIndex === -1) {
+              alert("This song is no longer available in the current playlist.");
+              return;
+          }
 
           if (window.startCustomPlaylist) {
-              window.startCustomPlaylist(contextPlaylist, startIndex);
+              const listQueue = contextPlaylist.map(song => ({ ...song, list_status: song.status }));
+              window.startCustomPlaylist(listQueue, startIndex);
           }
       } catch (e) {
+          if (controller.signal.aborted || isCurrentRequest?.() === false) return;
           console.error(e);
           alert("Error loading playlist.");
       } finally {
-          btnList.forEach(btn => btn.innerHTML = playSvg);
+          if (!controller.signal.aborted) {
+              pendingListPlayback = null;
+              restoreButtons();
+          }
       }
   };
 

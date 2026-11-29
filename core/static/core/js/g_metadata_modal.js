@@ -4,6 +4,7 @@ document.addEventListener("DOMContentLoaded", function () {
   const closeBtn = document.getElementById("metadata-close-btn");
   const form = document.getElementById("metadata-form");
   let currentItemId = null;
+  let metadataLoadVersion = 0;
   let initialMetadata;
 
   if (!modal) return;
@@ -52,7 +53,8 @@ document.addEventListener("DOMContentLoaded", function () {
         const option = document.createElement('div');
         option.className = 'md-custom-option md-genre-option';
         option.dataset.value = genre;
-        option.innerHTML = `<span>${genre}</span><span class="md-genre-check">✕</span>`;
+        option.innerHTML = `<span></span><span class="md-genre-check">✕</span>`;
+        option.firstElementChild.textContent = genre;
         
         option.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -297,7 +299,8 @@ document.addEventListener("DOMContentLoaded", function () {
   }
 
   window.openMetadataModal = function(itemId) {
-    currentItemId = itemId;
+    const version = ++metadataLoadVersion;
+    currentItemId = null;
     form.reset();
     
     // Reset file inputs visually
@@ -314,6 +317,7 @@ document.addEventListener("DOMContentLoaded", function () {
     fetch(`/get-item/${itemId}/`)
       .then(res => res.json())
       .then(data => {
+        if (version !== metadataLoadVersion) return;
         if (!data.success) return alert("Failed to load item metadata");
         const item = data.item;
 
@@ -372,6 +376,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         initialMetadata = metadataFormData();
+        currentItemId = itemId;
 
         // Show Modal
         modal.classList.remove("md-modal-hidden");
@@ -379,6 +384,7 @@ document.addEventListener("DOMContentLoaded", function () {
         window.modalScrollLock.lock('edit-metadata');
       })
       .catch(err => {
+        if (version !== metadataLoadVersion) return;
         console.error(err);
         alert("Error loading item metadata.");
       });
@@ -386,6 +392,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Close Modal
   function closeModal() {
+    metadataLoadVersion++;
     modal.classList.add("md-modal-hidden");
     overlay.classList.add("md-modal-hidden");
     window.modalScrollLock.unlock('edit-metadata');
