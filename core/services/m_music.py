@@ -1,3 +1,4 @@
+from urllib.parse import parse_qs, urlsplit
 from core.services.g_api_errors import ApiError, ApiClient, MusicBrainzBusy, require_api_data
 import time
 import threading
@@ -617,3 +618,30 @@ def get_musicbrainz_discover(page=1, query="", sort="trending", genre="", year="
         raise
     except Exception as e:
         raise ApiError('musicbrainz') from e
+
+
+def youtube_video_id(url):
+    """Extract a playable ID from a supported saved YouTube URL."""
+    if not isinstance(url, str):
+        return None
+    url = url.strip()
+    try:
+        parsed = urlsplit(url)
+        if not parsed.netloc and not parsed.scheme:
+            parsed = urlsplit(f'https://{url}')
+        if parsed.scheme not in ('', 'http', 'https') or parsed.username or parsed.password:
+            return None
+        host = (parsed.hostname or '').lower().rstrip('.')
+    except ValueError:
+        return None
+    parts = parsed.path.strip('/').split('/')
+    video_id = None
+    if host in ('youtu.be', 'www.youtu.be') and len(parts) == 1:
+        video_id = parts[0]
+    elif host in ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+                  'youtube-nocookie.com', 'www.youtube-nocookie.com'):
+        if parts == ['watch']:
+            video_id = parse_qs(parsed.query).get('v', [None])[0]
+        elif len(parts) == 2 and parts[0] in ('embed', 'v', 'shorts', 'live'):
+            video_id = parts[1]
+    return video_id if isinstance(video_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id) else None

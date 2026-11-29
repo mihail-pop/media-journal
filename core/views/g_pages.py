@@ -1,10 +1,10 @@
+from core.context_processors import request_app_settings
 from core.services.g_api_errors import api_errors
 from core.services.g_details_sections import overview_sections
 import logging
 from datetime import date, datetime, time, timedelta
 from collections import defaultdict
 
-from django.apps import apps
 from django.conf import settings as django_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -75,7 +75,7 @@ def home(request):
     start_tmdb_background_loop()
     start_anilist_background_loop()
 
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
 
     limit = 25
 
@@ -436,46 +436,28 @@ def home(request):
         },
     )
 
+def _list_status_counts(media_type):
+    counts = dict(MediaItem.objects.filter(media_type=media_type).order_by().values('status')
+                  .annotate(total=Count('pk')).values_list('status', 'total'))
+    return {'all': sum(counts.values()), **{status: counts.get(status, 0) for status, _ in MediaItem.STATUS_CHOICES}}
+
+
+def _list_initial_banner(media_type):
+    banner = (MediaItem.objects.filter(media_type=media_type, banner_url__isnull=False)
+              .exclude(banner_url='').order_by('?').values('banner_url', 'notes').first())
+    return {'url': banner['banner_url'], 'notes': banner['notes']} if banner else None
+
+
 @ensure_csrf_cookie
 def movies(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="movie").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="movie", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="movie", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="movie", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="movie", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="movie", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('movie')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="movie"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('movie')
 
     valid_collections = list(Collection.objects.filter(items__media_type="movie").distinct().values('id', 'title'))
 
@@ -495,22 +477,11 @@ def movies(request):
 @ensure_csrf_cookie
 def tvshows(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="tv").count(),
-        "ongoing": MediaItem.objects.filter(media_type="tv", status="ongoing").count(),
-        "completed": MediaItem.objects.filter(
-            media_type="tv", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(media_type="tv", status="on_hold").count(),
-        "planned": MediaItem.objects.filter(media_type="tv", status="planned").count(),
-        "dropped": MediaItem.objects.filter(media_type="tv", status="dropped").count(),
-    }
+    status_counts = _list_status_counts('tv')
 
     # Check if there are any seasons in the list
     has_seasons = (
@@ -519,18 +490,7 @@ def tvshows(request):
         .exists()
     )
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="tv"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('tv')
 
     valid_collections = list(Collection.objects.filter(items__media_type="tv").distinct().values('id', 'title'))
 
@@ -551,43 +511,13 @@ def tvshows(request):
 @ensure_csrf_cookie
 def anime(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="anime").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="anime", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="anime", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="anime", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="anime", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="anime", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('anime')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="anime"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('anime')
 
     valid_collections = list(Collection.objects.filter(items__media_type="anime").distinct().values('id', 'title'))
 
@@ -607,43 +537,13 @@ def anime(request):
 @ensure_csrf_cookie
 def manga(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="manga").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="manga", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="manga", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="manga", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="manga", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="manga", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('manga')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="manga"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('manga')
 
     valid_collections = list(Collection.objects.filter(items__media_type="manga").distinct().values('id', 'title'))
 
@@ -663,43 +563,13 @@ def manga(request):
 @ensure_csrf_cookie
 def games(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="game").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="game", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="game", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="game", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="game", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="game", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('game')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="game"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('game')
 
     valid_collections = list(Collection.objects.filter(items__media_type="game").distinct().values('id', 'title'))
 
@@ -719,43 +589,13 @@ def games(request):
 @ensure_csrf_cookie
 def music(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="music").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="music", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="music", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="music", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="music", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="music", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('music')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="music"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('music')
 
     valid_collections = list(Collection.objects.filter(items__media_type="music").distinct().values('id', 'title'))    
 
@@ -775,43 +615,13 @@ def music(request):
 @ensure_csrf_cookie
 def books(request):
     # Get current rating mode and theme from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     rating_mode = settings.rating_mode if settings else "faces"
     theme_mode = settings.theme_mode if settings else "dark"
 
-    # Get status counts for sidebar
-    status_counts = {
-        "all": MediaItem.objects.filter(media_type="book").count(),
-        "ongoing": MediaItem.objects.filter(
-            media_type="book", status="ongoing"
-        ).count(),
-        "completed": MediaItem.objects.filter(
-            media_type="book", status="completed"
-        ).count(),
-        "on_hold": MediaItem.objects.filter(
-            media_type="book", status="on_hold"
-        ).count(),
-        "planned": MediaItem.objects.filter(
-            media_type="book", status="planned"
-        ).count(),
-        "dropped": MediaItem.objects.filter(
-            media_type="book", status="dropped"
-        ).count(),
-    }
+    status_counts = _list_status_counts('book')
 
-    items_with_banners = MediaItem.objects.filter(
-        media_type="book"
-    ).exclude(banner_url="") 
-
-    initial_banner = None
-    if items_with_banners.exists():
-        random_item = items_with_banners.order_by("?").first()
-        
-        initial_banner = {
-            "url": random_item.banner_url,
-            "notes": random_item.notes
-        }
+    initial_banner = _list_initial_banner('book')
 
     valid_collections = list(Collection.objects.filter(items__media_type="book").distinct().values('id', 'title'))
 
@@ -835,8 +645,7 @@ def history(request):
     previous_year = current_year - 1
 
     # Get theme mode and rating mode from AppSettings
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
     rating_mode = settings.rating_mode if settings else "faces"
 
@@ -856,8 +665,7 @@ def history(request):
 
 @ensure_csrf_cookie
 def favorites_page(request):
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
 
     # Fetch favorite media items
@@ -1024,8 +832,7 @@ def favorites_page(request):
 @require_GET
 @api_errors(lambda request, person_type, person_id: 'anilist' if person_type in ('anilist', 'character') else 'tmdb', detail_page='person')
 def person_detail(request, person_type, person_id):
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
 
     # Legacy /person/actor/ and /person/character/ links remain valid.
@@ -1068,8 +875,7 @@ def person_detail(request, person_type, person_id):
 @ensure_csrf_cookie
 def discover_view(request):
     # Get theme mode
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
 
     ordered_types = get_ordered_types()
@@ -1107,8 +913,7 @@ def community(request):
             items.append(item)
 
     # Get theme mode
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
 
     return render(
@@ -1123,8 +928,7 @@ def community(request):
     )
 
 def calendar_page(request):
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
     
     return render(
@@ -1140,8 +944,7 @@ def calendar_page(request):
 
 @ensure_csrf_cookie
 def collections_page(request):
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
     
     return render(
@@ -1153,8 +956,7 @@ def collections_page(request):
 @require_GET
 def collection_page(request, collection_id):
     collection = get_object_or_404(Collection, id=collection_id)
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     theme_mode = settings.theme_mode if settings else "dark"
     rating_mode = settings.rating_mode if settings else "faces"
     
@@ -1175,10 +977,9 @@ def settings_page(request):
     existing_names = [key.name for key in keys]
     allowed_names = APIKey.NAME_CHOICES
 
-    AppSettings = apps.get_model("core", "AppSettings")
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     if not settings:
-        settings = AppSettings.objects.create()  # ensure one exists
+        settings = request._app_settings = AppSettings.objects.create()  # ensure one exists
 
     from core.services.g_favorites_export import favorite_export_options
 

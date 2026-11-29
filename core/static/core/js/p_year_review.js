@@ -43,18 +43,19 @@ document.addEventListener('DOMContentLoaded', () => {
     return columns * 2;
   };
   let matchingCards = allCompleted;
+  let matchingTotal = review.counts?.completed || 0;
   let renderedCount = 0;
   let expanded = false;
   let pagingFrame = 0;
+  let completedRequest = null;
 
   function fillCompletedScroll() {
     if (pagingFrame || !expanded || !pageActive || !completedScroll) return;
     pagingFrame = requestAnimationFrame(() => {
       pagingFrame = 0;
-      if (!pageActive || renderedCount >= matchingCards.length) return;
+      if (!pageActive || completedRequest || renderedCount >= matchingTotal) return;
       if (completedScroll.scrollHeight - completedScroll.scrollTop - completedScroll.clientHeight < 220) {
-        appendCompletedPage();
-        fillCompletedScroll();
+        appendCompletedPage().then(added => { if (added) fillCompletedScroll(); });
       }
     });
   }
@@ -97,28 +98,70 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Only the first page has live image elements. Opening the shelf is a single
   // action; subsequent pages are appended when its own scrollbar nears the end.
-  function appendCompletedPage(amount = pageSize()) {
-    if (!completedGrid || !cardTemplate) return;
+  async function requestCompleted(month, offset, limit, controller = new AbortController()) {
+    const url = new URL(review.completed_url, location.href);
+    url.search = new URLSearchParams({ month: month === 'all' ? 0 : month, offset, limit });
+    requests.add(controller);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error('Could not load completed items.');
+      const data = await response.json();
+      if (!Array.isArray(data.items) || !Number.isInteger(data.total)) throw new Error('Invalid completed items page.');
+      return data;
+    } finally {
+      requests.delete(controller);
+    }
+  }
+
+  async function appendCompletedPage(amount = pageSize()) {
+    if (!completedGrid || !cardTemplate || completedRequest) return false;
+    if (renderedCount + amount > matchingCards.length && matchingCards.length < matchingTotal) {
+      const controller = new AbortController();
+      completedRequest = controller;
+      try {
+        const data = await requestCompleted(activeMonth, matchingCards.length,
+          renderedCount + amount - matchingCards.length, controller);
+        if (controller.signal.aborted || !pageActive) return false;
+        matchingCards.push(...data.items);
+        matchingTotal = data.total;
+      } catch (error) {
+        if (controller.signal.aborted) return false;
+        completedEmpty.textContent = 'Could not load completed items.';
+        completedEmpty.hidden = false;
+        if (showMore) showMore.hidden = false;
+        return false;
+      } finally {
+        if (completedRequest === controller) completedRequest = null;
+      }
+    }
     const fragment = document.createDocumentFragment();
+    const before = renderedCount;
     const end = Math.min(matchingCards.length, renderedCount + amount);
     for (; renderedCount < end; renderedCount++) fragment.appendChild(createCard(matchingCards[renderedCount]));
     completedGrid.appendChild(fragment);
-    if (showMore) showMore.hidden = expanded || matchingCards.length <= renderedCount;
-    completedScroll?.setAttribute('aria-label', `Completed items, ${renderedCount} of ${matchingCards.length} shown`);
+    if (showMore) showMore.hidden = expanded || matchingTotal <= renderedCount;
+    if (completedCount) completedCount.textContent = `${matchingTotal} item${matchingTotal === 1 ? '' : 's'}`;
+    if (completedEmpty) {
+      completedEmpty.textContent = 'No completed items this month.';
+      completedEmpty.hidden = matchingTotal > 0;
+    }
+    completedScroll?.setAttribute('aria-label', `Completed items, ${renderedCount} of ${matchingTotal} shown`);
+    return renderedCount > before;
   }
 
   function filterCompleted() {
     if (!completedGrid || !cardTemplate || !Array.isArray(review.completed)) return;
-    matchingCards = allCompleted.filter(card => activeMonth === 'all' || String(card.month) === activeMonth);
+    completedRequest?.abort();
+    completedRequest = null;
+    matchingCards = activeMonth === 'all' ? [...allCompleted] : [];
+    matchingTotal = activeMonth === 'all' ? review.counts.completed :
+      (review.months.find(month => String(month.number) === activeMonth)?.count || 0);
     completedGrid.replaceChildren();
     renderedCount = 0;
     if (completedScroll) completedScroll.scrollTop = 0;
-    appendCompletedPage(expanded ? pageSize() * 2 : pageSize());
+    appendCompletedPage(expanded ? pageSize() * 2 : pageSize()).then(added => { if (added) fillCompletedScroll(); });
     monthButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.reviewMonth === activeMonth)));
-    if (completedCount) completedCount.textContent = `${matchingCards.length} item${matchingCards.length === 1 ? '' : 's'}`;
-    if (completedEmpty) completedEmpty.hidden = matchingCards.length !== 0;
     completedGrid.classList.add('is-ready');
-    fillCompletedScroll();
   }
   monthButtons.forEach(button => button.addEventListener('click', () => {
     activeMonth = button.dataset.reviewMonth;
@@ -128,9 +171,8 @@ document.addEventListener('DOMContentLoaded', () => {
     expanded = true;
     completedScroll?.classList.add('is-expanded');
     completedScroll?.setAttribute('tabindex', '0');
-    appendCompletedPage(pageSize() * 2);
+    appendCompletedPage(pageSize() * 2).then(added => { if (added) fillCompletedScroll(); });
     completedScroll?.focus({ preventScroll: true });
-    fillCompletedScroll();
   });
   completedScroll?.addEventListener('scroll', () => {
     fillCompletedScroll();
@@ -226,8 +268,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function renderExport(section) {
     const exportMonth = activeMonth;
-    const completed = (review.completed || []).filter(card => exportMonth === 'all' || String(card.month) === exportMonth);
-    const candidates = section === 'overview' ? [...(review.favorites || []), ...(review.completed || []), ...(review.stats?.music?.top_items || []), ...(review.dropped || [])] : section === 'completed' ? completed : review[section] || [];
+    let completed = allCompleted;
+    if (section === 'completed') {
+      completed = matchingCards.length >= Math.min(matchingTotal, 25) ? matchingCards : (await requestCompleted(exportMonth, 0, 25)).items;
+    } else if (section === 'overview' && review.counts.completed > allCompleted.length && allCompleted.length < 15) {
+      completed = (await requestCompleted('all', 0, 15)).items;
+    }
+    const candidates = section === 'overview' ? [...(review.favorites || []), ...completed, ...(review.stats?.music?.top_items || []), ...(review.dropped || [])] : section === 'completed' ? completed : review[section] || [];
     const seen = new Set();
     const all = candidates.filter(card => { if (seen.has(card.id)) return false; seen.add(card.id); return true; });
     const cards = all.slice(0, section === 'overview' ? 15 : 25);

@@ -28,7 +28,7 @@ from django.utils import timezone
 
 from core.services.g_backup_store import RecordStore, iter_json_records
 from core.services.g_item_save import provider_items
-from core.services.g_media_files import STORED_MEDIA_FIELDS, media_paths
+from core.services.g_media_files import SCREENSHOT_STAGING, STORED_MEDIA_FIELDS, media_paths
 
 
 BACKUP_LOCK = threading.Lock()
@@ -110,7 +110,7 @@ def _archive_path(name, root):
     parts = PurePosixPath(name)
     if (not name or name.startswith('/') or ntpath.splitdrive(name)[0]
             or any(part in ('', '.', '..') or ':' in part for part in name.split('/'))
-            or parts.parts[0].startswith(STAGING_PREFIX)):
+            or parts.parts[0].startswith(STAGING_PREFIX) or parts.parts[0] == SCREENSHOT_STAGING):
         raise ValueError(f'Invalid backup file path: {name}')
     target = root.joinpath(*parts.parts)
     if not target.resolve().is_relative_to(root):
@@ -297,7 +297,7 @@ def _image_entry_key(entry):
 
 class RestoreImages:
     def __init__(self, files):
-        self.planned = {os.path.normcase(relative) for _, relative, _ in files}
+        self.planned = {os.path.normcase(relative) for _, relative, _, _ in files}
         self.missing = set()
 
     def check(self, url, *, report=True):
@@ -444,6 +444,14 @@ def _same_file(first, second, task):
                 return True
 
 
+def _file_revision(path):
+    try:
+        stat = path.stat()
+    except FileNotFoundError:
+        return None
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
 def _plan_files(files, records, root, task):
     """Keep existing images when a merging backup contains a different file at the same path."""
     planned = []
@@ -451,7 +459,8 @@ def _plan_files(files, records, root, task):
     _report_progress(task, 0, len(files), 'Checking existing files')
     for index, (incoming, relative, target) in enumerate(files, 1):
         check_cancelled(task)
-        if target.exists():
+        revision = _file_revision(target)
+        if revision is not None:
             if not target.is_file():
                 raise ValueError(f'A directory blocks restored file: {relative}')
             if not _same_file(incoming, target, task):
@@ -463,14 +472,15 @@ def _plan_files(files, records, root, task):
                 original = PurePosixPath(relative)
                 renamed = original.with_name(f'{original.stem}_restored_{digest.hexdigest()[:16]}{original.suffix}')
                 relative, target = _archive_path(renamed.as_posix(), root)
-                if target.exists() and (not target.is_file() or not _same_file(incoming, target, task)):
+                revision = _file_revision(target)
+                if revision is not None and (not target.is_file() or not _same_file(incoming, target, task)):
                     raise ValueError(f'Conflicting restored filename: {relative}')
                 old = original.as_posix()
                 replacements[old] = relative
                 prefix = settings.MEDIA_URL.rstrip('/') + '/'
                 replacements[prefix + old] = prefix + relative
                 replacements[prefix + quote(old, safe='/')] = prefix + quote(relative, safe='/')
-        planned.append((incoming, relative, target))
+        planned.append((incoming, relative, target, revision))
         _report_progress(task, index, len(files), 'Checking existing files')
 
     # Also rewrite local image URLs embedded in notes/descriptions, not just URL fields.
@@ -556,13 +566,14 @@ def restore_archive(task):
                 processed = _restore_database(records, registry, task, total, images, legacy_precision)
                 connection.check_constraints(table_names=[model._meta.db_table for model in registry.values()])
                 _report_progress(task, processed, total, 'Restoring media files')
-                for incoming, relative, target in files:
+                for incoming, relative, target, checked_revision in files:
                     check_cancelled(task)
                     # Recheck after staging in case a path now resolves elsewhere.
                     _archive_path(relative, root)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if target.exists():
-                        if not target.is_file() or not _same_file(incoming, target, task):
+                    revision = _file_revision(target)
+                    if revision is not None:
+                        if revision != checked_revision and (not target.is_file() or not _same_file(incoming, target, task)):
                             raise ValueError(f'Media file changed during restore: {relative}. Please retry.')
                     else:
                         installed.append(target)

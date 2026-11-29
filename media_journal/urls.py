@@ -34,6 +34,7 @@ urlpatterns = [
     path('api/home/upcoming/', views.home_upcoming, name='home_upcoming'),
     path('year-in-review/', views.year_review, name='year_review'),
     path('year-in-review/<int:year>/', views.year_review, name='year_review_year'),
+    path('year-in-review/<int:year>/completed/', views.year_review_completed, name='year_review_completed'),
     path('year-in-review/<int:year>/image/<int:item_id>/', views.year_review_image, name='year_review_image'),
     path('notifications/dismiss-sys/<str:sys_id>/', views.dismiss_sys_notification, name='dismiss_sys_notification'),
     path('movies/', views.movies, name='movies'),

@@ -2,6 +2,7 @@ from core.services.g_api_errors import api_errors, provider_for_request
 import os
 import json
 import re
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 import requests
@@ -17,6 +18,7 @@ from core.services.g_api import serialize_game_screenshot
 from core.services.g_utils import download_image
 from core.services.g_media_files import MediaFileBatch, media_paths, remove_replaced_media_files
 from core.services.g_details_sections import fetch_sections
+from core.services.g_screenshot_uploads import cancel_screenshot_upload, finish_screenshot_upload, stage_screenshots
 
 
 @ensure_csrf_cookie
@@ -133,24 +135,24 @@ def upload_game_screenshots(request):
         return JsonResponse({'success': False, 'message': 'Missing igdb_id.'}, status=400)
 
     action = request.headers.get('X-Action', 'replace')
-    if action not in ('add', 'replace', 'delete'):
+    if action not in ('add', 'replace', 'delete', 'stage_replace', 'finish_replace', 'cancel_replace'):
         return JsonResponse({'success': False, 'message': 'Invalid action.'}, status=400)
     try:
         limit = max(1, int(request.POST['limit'])) if 'limit' in request.POST else None
     except ValueError:
         return JsonResponse({'success': False, 'message': 'Invalid screenshot limit.'}, status=400)
 
+    uploads = []
     if action == 'delete':
         screenshot_urls = request.POST.getlist('screenshot_urls[]') or [request.POST.get('screenshot_url')]
         screenshot_urls = {url for url in screenshot_urls if url}
         if not screenshot_urls:
             return JsonResponse({'success': False, 'message': 'Missing screenshot_url.'}, status=400)
-        uploads = []
-    else:
+    elif action in ('add', 'replace', 'stage_replace'):
         uploads = [(file, os.path.splitext(file.name)[1].lower())
                    for file in request.FILES.getlist('screenshots[]')]
         supported = ('.jpg', '.jpeg', '.png')
-        if action == 'replace' and any(extension not in supported for _, extension in uploads):
+        if action != 'add' and any(extension not in supported for _, extension in uploads):
             return JsonResponse({'success': False, 'message': 'Choose only JPG or PNG screenshots.'}, status=400)
         uploads = [(file, extension) for file, extension in uploads if extension in supported]
         if not uploads:
@@ -158,16 +160,26 @@ def upload_game_screenshots(request):
 
     try:
         item_id = MediaItem.objects.values_list('pk', flat=True).get(media_type='game', provider_ids__igdb=str(igdb_id))
-        with MediaFileBatch() as files:
+        upload_id = request.POST.get('upload_id')
+        if action == 'stage_replace':
+            upload_id = stage_screenshots(item_id, upload_id, int(request.POST.get('offset', 0)), uploads)
+            return JsonResponse({'success': True, 'upload_id': upload_id})
+        if action == 'cancel_replace':
+            cancel_screenshot_upload(item_id, upload_id)
+            return JsonResponse({'success': True})
+        staged = (finish_screenshot_upload(item_id, upload_id, int(request.POST.get('total', 0)))
+                  if action == 'finish_replace' else nullcontext([]))
+        with staged as staged_files, MediaFileBatch() as files:
             new_urls = [files.save_upload(f'screenshots/game_{item_id}{extension}', file)
                         for file, extension in uploads]
+            new_urls.extend(files.move_upload(f'screenshots/game_{item_id}{file.suffix}', file) for file in staged_files)
             with transaction.atomic():
                 # Acquire the SQLite write lock before reading the current set or its positions.
                 if not MediaItem.objects.filter(pk=item_id).update(last_updated=F('last_updated')):
                     raise MediaItem.DoesNotExist
                 shots = Screenshot.objects.filter(item_id=item_id)
                 removed = shots.none()
-                if action == 'replace':
+                if action in ('replace', 'finish_replace'):
                     removed = shots
                 elif action == 'delete':
                     removed = shots.filter(url__in=screenshot_urls)
@@ -190,14 +202,15 @@ def upload_game_screenshots(request):
         return JsonResponse({'success': False, 'message': 'Game not found.'}, status=404)
     except MediaItem.MultipleObjectsReturned:
         return JsonResponse({'success': False, 'message': 'More than one saved game has this provider ID.'}, status=409)
+    except ValueError as error:
+        return JsonResponse({'success': False, 'message': str(error)}, status=400)
     except (OSError, DatabaseError):
         return JsonResponse({'success': False, 'message': 'Could not update the screenshots.'}, status=500)
 
-    shots = Screenshot.objects.filter(item_id=item_id).order_by('position', 'date_added', 'pk')
     if action != 'delete':
-        return JsonResponse({'success': True, 'message': 'Screenshots updated.',
-                             'screenshots': list(shots.values('url', 'is_full_url'))})
+        return JsonResponse({'success': True, 'message': 'Screenshots updated.', 'uploaded': len(new_urls)})
 
+    shots = Screenshot.objects.filter(item_id=item_id).order_by('position', 'date_added', 'pk')
     if request.POST.get('favorites_only') == 'true':
         shots = shots.filter(is_favorite=True)
     total = shots.count()

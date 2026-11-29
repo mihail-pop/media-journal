@@ -6,14 +6,14 @@ from urllib.parse import unquote, urlsplit
 
 import requests
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET
 
 from core.models import AppSettings, MediaItem, MusicPlay
 from core.services.g_favorites_export import IMAGE_TYPES, MAX_IMAGE_BYTES
-from core.services.p_year_review import build_year_review, year_bounds, year_review_calendar
+from core.services.p_year_review import build_year_review, year_bounds, year_review_calendar, year_review_completed_page
 
 
 def _valid_year(year):
@@ -44,12 +44,41 @@ def year_review(request, year=None):
         or review['stats']['tracked']['metrics'] or review['stats']['music']['plays']
         or review['stats']['music']['listening_seconds']
     )
+    stats = review['stats']
+    client_review = {
+        'year': review['year'], 'counts': review['counts'], 'months': review['months'],
+        'completed': review['completed'][:14], 'favorites': review['favorites'][:25], 'dropped': review['dropped'][:25],
+        'completed_url': reverse('year_review_completed', args=[review['year']]),
+        'stats': {
+            'total_screen_minutes': stats['total_screen_minutes'], 'total_screen_time_label': stats['total_screen_time_label'],
+            'media_totals': stats['media_totals'],
+            'music': {key: stats['music'][key] for key in ('playlist', 'top_items', 'plays')},
+        },
+    }
     return render(request, 'core/p_year_review.html', {
+        'client_review': client_review,
         'review': review, 'has_review_data': has_data,
         'can_choose_year': request.GET.get('browse') == '1',
         'theme_mode': app_settings.theme_mode if app_settings else 'dark',
         'page_type': 'year-review',
     })
+
+
+@require_GET
+def year_review_completed(request, year):
+    year = _valid_year(year)
+    if year > year_review_calendar()['latest_year']:
+        raise Http404('Invalid review year.')
+    try:
+        month = int(request.GET.get('month', 0))
+        offset = max(0, int(request.GET.get('offset', 0)))
+        limit = max(1, min(100, int(request.GET.get('limit', 14))))
+        if not 0 <= month <= 12:
+            raise ValueError
+    except ValueError:
+        return JsonResponse({'error': 'Invalid completed items page.'}, status=400)
+    preferences = AppSettings.objects.only('rating_mode', 'favorite_sections_order').first()
+    return JsonResponse(year_review_completed_page(year, preferences, month, offset, limit))
 
 
 @require_GET

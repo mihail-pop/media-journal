@@ -231,16 +231,14 @@ document.addEventListener('DOMContentLoaded', () => {
     searchInput.setAttribute('aria-busy', 'true');
     try {
       // Keep the existing sections in place: the URL's preferred section stays first.
-      const results = await Promise.all(sections.map(async section => {
-        const params = new URLSearchParams({ category: section.dataset.category, offset: 0, search: currentSearch });
-        const response = await fetch(`/api/favorites/?${params}`, { signal: searchRequests.signal });
-        if (!response.ok) throw new Error('Unable to search favorites');
-        return response.json();
-      }));
+      const params = new URLSearchParams({ categories: sections.map(section => section.dataset.category).join(','), search: currentSearch });
+      const response = await fetch(`/api/favorites/?${params}`, { signal: searchRequests.signal });
+      if (!response.ok) throw new Error('Unable to search favorites');
+      const results = (await response.json()).sections;
       if (revision !== searchRevision) return;
       let foundItems = false;
-      sections.forEach((section, index) => {
-        const data = results[index];
+      sections.forEach(section => {
+        const data = results[section.dataset.category];
         const grid = section.querySelector('.card-grid');
         const sentinel = grid.querySelector('.loading-sentinel');
         observer.unobserve(sentinel);

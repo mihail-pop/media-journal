@@ -234,8 +234,9 @@ const statusLabelsMap = {
       let data;
       // An edit can move entries across page boundaries. Re-read the loaded
       // range and commit it together so ordering and the next offset agree.
-      for (let nextPage = refreshLoaded ? 1 : page; nextPage <= page; nextPage++) {
-        params.set('page', nextPage);
+      for (let firstPage = refreshLoaded ? 1 : page; firstPage <= page; firstPage += 20) {
+        params.set('page', Math.min(page, firstPage + 19));
+        if (refreshLoaded) params.set('first_page', firstPage);
         const response = await fetch(`/api/${mediaType}/?${params}`, { signal: controller.signal });
         if (!response.ok) throw new Error('Unable to load list items.');
         data = await response.json();
@@ -258,23 +259,27 @@ const statusLabelsMap = {
         blurred: expandedEntry.classList.contains('log-spoiler-blur'),
       } : null;
 
+      let appended = null;
       if (reset) {
         allItems = fetchedItems;
       } else {
+        appended = [];
         const existingMap = new Map(allItems.map((item, index) => [String(item.id), index]));
         for (const item of fetchedItems) {
           const id = String(item.id);
           if (existingMap.has(id)) {
             allItems[existingMap.get(id)] = item;
+            appended = null;
           } else {
             existingMap.set(id, allItems.length);
             allItems.push(item);
+            appended?.push(item);
           }
         }
       }
       hasMore = data.has_more;
       currentPage = data.page;
-      renderItems();
+      renderItems(appended);
 
       if (expanded) {
         const entry = container.querySelector(`.list-row[data-id="${expanded.id}"]`)?.querySelectorAll('.expandable-entry')[expanded.index];
@@ -299,7 +304,7 @@ const statusLabelsMap = {
     }
   }
 
-  function renderItems() {
+  function renderItems(appended = null) {
     if (currentView === 'detailed_list') ensureListJournals();
     const isCardView = currentView === 'card';
     const isDetailedView = currentView === 'detailed_list';
@@ -310,20 +315,30 @@ const statusLabelsMap = {
     
     // Group items by status
     const groupedItems = {};
-    allItems.forEach(item => {
+    (appended || allItems).forEach(item => {
       if (!groupedItems[item.status]) {
         groupedItems[item.status] = [];
       }
       groupedItems[item.status].push(item);
     });
     
-    container.innerHTML = '';
+    if (!appended) container.replaceChildren();
+    const existingGroups = new Map([...container.children].map(group => [group.dataset.status, group]));
     
     // Render each status group
     const statusesToRender = [...statusesOrder, ...Object.keys(groupedItems).filter(s => !statusesOrder.includes(s))];
     statusesToRender.forEach(status => {
       const items = groupedItems[status] || [];
       if (items.length === 0) return;
+
+      const existingGroup = existingGroups.get(status);
+      if (existingGroup) {
+        const target = existingGroup.querySelector(isCardView ? '.card-grid' : 'tbody');
+        const fragment = document.createDocumentFragment();
+        items.forEach(item => fragment.appendChild(isCardView ? createCardElement(item) : createListRowElement(item, isDetailedView)));
+        target.appendChild(fragment);
+        return;
+      }
 
       const statusGroup = document.createElement('div');
       statusGroup.className = 'status-group';
@@ -514,7 +529,7 @@ function getDetailedJournalHtml(item) {
                 <div class="journal-entry-header">
                     <span class="entry-meta-pill type-pill">Notes</span>
                 </div>
-                <div class="journal-entry-body expandable-entry">${formattedNotes}</div>
+                <div class="journal-entry-body expandable-entry" data-journal-entry="notes">${formattedNotes}</div>
             </div>
         `;
     }
@@ -548,7 +563,7 @@ function getDetailedJournalHtml(item) {
                     <div class="journal-entry-header">
                         ${pillsHtml}
                     </div>
-                    <div class="journal-entry-body expandable-entry ${spoilerClass}">${formattedLog}</div>
+                    <div class="journal-entry-body expandable-entry ${spoilerClass}" data-journal-entry="log-${escapeJournalMeta(log.id)}">${formattedLog}</div>
                 </div>
             `;
         });
@@ -817,8 +832,25 @@ function createListRowElement(item, isDetailed = false) {
   function replaceItemElement(item) {
     const id = String(item.id);
     const oldItem = allItems.find(entry => String(entry.id) === id);
-    const oldElement = document.querySelector(`.card[data-id="${id}"], .list-row[data-id="${id}"]`);
+    const container = currentView === 'card' ? cardView : currentView === 'list' ? listView : detailedListView;
+    const oldElement = container.querySelector(`.card[data-id="${id}"], .list-row[data-id="${id}"]`);
     const oldStatus = oldItem?.status || oldElement?.dataset.status;
+
+    if (!isLoading && item.list_position_unchanged && oldItem && oldElement && oldStatus === item.status
+        && oldItem.title === item.title && oldItem.personal_rating === item.personal_rating_raw
+        && oldItem.date_added === (item.date_added || '')) {
+      Object.assign(oldItem, { notes: item.notes || '', repeats: item.repeats, is_favorite: item.favorite });
+      const replacement = currentView === 'card' ? createCardElement(oldItem) : createListRowElement(oldItem, currentView === 'detailed_list');
+      const oldEntries = new Map([...oldElement.querySelectorAll('[data-journal-entry]')].map(entry => [entry.dataset.journalEntry, entry]));
+      for (const entry of replacement.querySelectorAll('[data-journal-entry]')) {
+        const previous = oldEntries.get(entry.dataset.journalEntry);
+        if (!previous) continue;
+        entry.classList.toggle('expanded', previous.classList.contains('expanded'));
+        if (!previous.classList.contains('log-spoiler-blur')) entry.classList.remove('log-spoiler-blur');
+      }
+      oldElement.replaceWith(replacement);
+      return;
+    }
 
     if (oldStatus && oldStatus !== item.status) {
       statusCounts[oldStatus] = Math.max(0, (statusCounts[oldStatus] || 0) - 1);
@@ -1780,45 +1812,12 @@ updateSortButtons();
       if (currentGenres.length > 0) params.append('genres', currentGenres.join(','));
       if (currentCollections.length > 0) params.append('collections', currentCollections.map(c => c.id).join(','));
 
-      let page = 1;
-      let hasMore = true;
-      let allMusicItems = [];
-
-      while (hasMore) {
-          params.set('page', page);
-          const res = await fetch(`/api/music/?${params}`);
-          const data = await res.json();
-          allMusicItems = allMusicItems.concat(data.items || []);
-          hasMore = data.has_more;
-          page++;
-      }
-
-      let contextPlaylist = [];
-      allMusicItems.forEach(item => {
-          let videoId = null;
-          
-          if (item.youtube_links && item.youtube_links.length > 0) {
-              const sortedShots = [...item.youtube_links].sort((a, b) => (a.position || 0) - (b.position || 0));
-              for (const shot of sortedShots) {
-                  const match = shot.url ? shot.url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([^&"'>\s]{11})/) : null;
-                  if (match) {
-                      videoId = match[1];
-                      break;
-                  }
-              }
-          }
-
-          if (videoId) {
-              contextPlaylist.push({
-                  video_id: videoId,
-                  item_id: item.id,
-                  is_favorite: item.is_favorite || false,
-                  source_id: item.source_id
-              });
-          }
-      });
-      
-      return contextPlaylist;
+      params.set('playlist', '1');
+      const response = await fetch(`/api/music/?${params}`);
+      if (!response.ok) throw new Error('Unable to load the filtered playlist.');
+      const data = await response.json();
+      if (!Array.isArray(data.videos)) throw new Error('Invalid playlist response.');
+      return data.videos;
   };
 
   // Called when clicking the specific '▶' button on an item card
@@ -1870,9 +1869,7 @@ updateSortButtons();
     
     // Load all pages up to saved page
     async function loadUpToPage() {
-      for (let i = 1; i <= savedPage; i++) {
-        await loadItems(i, i === 1);
-      }
+      await loadItems(savedPage, true, { refreshLoaded: true });
       // Restore scroll position and show content
       window.scrollTo(0, savedScroll);
       document.documentElement.style.visibility = 'visible';

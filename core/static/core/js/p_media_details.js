@@ -1362,9 +1362,10 @@ swapBtn?.addEventListener('click', () => {
     if (addButton) addButton.disabled = true;
     setScreenshotDeleteControls(true);
     let notification = null;
+    let uploadId;
+    const igdbId = uploadForm.querySelector('input[name="igdb_id"]').value;
     try {
       screenshotsGeneration++;
-      const igdbId = uploadForm.querySelector('input[name="igdb_id"]').value;
       const BATCH_SIZE = 20;
       let uploadedFiles = 0;
       notification = showNotification(`Uploading 0/${files.length} screenshots...`, 'warning', 0);
@@ -1372,24 +1373,40 @@ swapBtn?.addEventListener('click', () => {
         const batch = files.slice(i, i + BATCH_SIZE);
         const formData = new FormData();
         formData.append('igdb_id', igdbId);
+        formData.append('offset', i);
+        if (uploadId) formData.append('upload_id', uploadId);
         batch.forEach(file => formData.append('screenshots[]', file));
         const response = await fetch('/upload-game-screenshots/', {
           method: 'POST',
           headers: {
             'X-CSRFToken': getCookie('csrftoken'),
-            'X-Action': i === 0 ? 'replace' : 'add',
+            'X-Action': 'stage_replace',
           },
           body: formData,
         });
         const data = await response.json();
         if (!response.ok || !data.success) throw new Error(data.message || 'Upload failed');
+        uploadId = data.upload_id;
         uploadedFiles += batch.length;
         notification.textContent = `Uploading ${uploadedFiles}/${files.length} screenshots...`;
       }
+      notification.textContent = 'Replacing screenshots...';
+      const finalData = new URLSearchParams({ igdb_id: igdbId, upload_id: uploadId, total: files.length });
+      const finalResponse = await fetch('/upload-game-screenshots/', {
+        method: 'POST', headers: { 'X-CSRFToken': getCookie('csrftoken'), 'X-Action': 'finish_replace' }, body: finalData,
+      });
+      const result = await finalResponse.json();
+      if (!finalResponse.ok || !result.success) throw new Error(result.message || 'Could not replace screenshots.');
       notification.remove();
       sessionStorage.setItem('refreshSuccess', '1');
       location.reload();
     } catch (error) {
+      if (uploadId) {
+        fetch('/upload-game-screenshots/', {
+          method: 'POST', headers: { 'X-CSRFToken': getCookie('csrftoken'), 'X-Action': 'cancel_replace' },
+          body: new URLSearchParams({ igdb_id: igdbId, upload_id: uploadId }),
+        }).catch(() => {});
+      }
       notification?.remove();
       alert('Failed to upload screenshots: ' + error.message);
     } finally {

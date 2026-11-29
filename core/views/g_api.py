@@ -20,6 +20,7 @@ from core.services.m_anime_manga import get_anilist_discover
 from core.services.m_movies_tvshows import get_tmdb_discover
 from core.services.m_books import get_openlib_discover
 from core.services.m_music import get_musicbrainz_discover
+from core.views.p_discover import add_saved_discover_state
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,22 @@ def _include_list_logs(request):
 
 def _list_journal_prefetch(request):
     return ('logs',) if _include_list_logs(request) else ()
+
+
+def _list_page(queryset, request, page, page_size):
+    first_page = page
+    if 'first_page' in request.GET:
+        try:
+            first_page = max(1, min(page, int(request.GET['first_page'])))
+        except ValueError:
+            pass
+    first_page = max(first_page, page - 19)
+    start, end = (first_page - 1) * page_size, page * page_size
+    items = list(queryset[start:end + 1])
+    has_more = len(items) > end - start
+    if first_page < page and not has_more:
+        page = max(1, first_page + (len(items) - 1) // page_size)
+    return items[:end - start], has_more, page
 
 
 @require_GET
@@ -137,13 +154,9 @@ def movies_api(request):
         order_fields.append("-length_order" if sort_order == "desc" else "length_order")
         order_fields.extend([Lower("title"), "title"])  # Secondary sort
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -305,13 +318,9 @@ def tvshows_api(request):
         order_fields.append("-season_order" if sort_order == "desc" else "season_order")
         order_fields.extend([Lower("title"), "title"])  # Secondary sort
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -459,13 +468,9 @@ def anime_api(request):
         order_fields.append("-episode_order" if sort_order == "desc" else "episode_order")
         order_fields.extend([Lower("title"), "title"])  # Secondary sort
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -622,13 +627,9 @@ def manga_api(request):
         order_fields.append("-volume_order" if sort_order == "desc" else "volume_order")
         order_fields.extend([Lower("title"), "title"])  # Secondary sort
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -771,13 +772,9 @@ def games_api(request):
         order_fields.append("-progress_main" if sort_order == "desc" else "progress_main")
         order_fields.extend([Lower("title"), "title"])
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -824,15 +821,12 @@ def games_banners_api(request):
             )
     return JsonResponse({"banners": banners})
 
-@require_GET
-def music_api(request):
-    page = int(request.GET.get("page", 1))
+def _music_list(request):
     status = request.GET.get("status", "all")
     search = request.GET.get("search", "").strip()
     genres_param = request.GET.get("genres", "")
     sort_by = request.GET.get("sort_by", "rating")
     sort_order = request.GET.get("sort_order", "desc")
-    page_size = 50
 
     status_ordering = Case(
         When(status="ongoing", then=Value(1)),
@@ -850,9 +844,7 @@ def music_api(request):
         output_field=IntegerField(),
     )
 
-    queryset = MediaItem.objects.filter(media_type="music").only(
-        *_LIST_ITEM_FIELDS, "favorite",
-    )
+    queryset = MediaItem.objects.filter(media_type="music")
 
     if status != "all":
         queryset = queryset.filter(status=status)
@@ -894,7 +886,7 @@ def music_api(request):
 
     queryset = queryset.annotate(
         status_order=status_ordering, rating_order=rating_ordering
-    ).prefetch_related(*_list_journal_prefetch(request), 'music_videos')
+    )
 
     # Apply sorting
     order_fields = ["status_order"]
@@ -913,13 +905,35 @@ def music_api(request):
         order_fields.append("-release_date" if sort_order == "desc" else "release_date")
         order_fields.extend([Lower("title"), "title"])  # Secondary sort
 
-    queryset = queryset.order_by(*order_fields)
+    return queryset.order_by(*order_fields, 'pk')
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
 
-    has_more = queryset.count() > end
+@require_GET
+def music_api(request):
+    queryset = _music_list(request)
+    if request.GET.get('playlist') == '1':
+        from django.db.models import Prefetch
+        from core.models import MusicVideo
+        from core.services.m_music import youtube_video_id
+
+        videos = MusicVideo.objects.only('item_id', 'url', 'position').order_by('position', '-is_favorite', 'date_added', 'pk')
+        items = queryset.only('title', 'favorite', 'source', 'provider_ids').prefetch_related(
+            Prefetch('music_videos', queryset=videos, to_attr='queue_videos'),
+        )
+        playlist = []
+        for item in items.iterator(chunk_size=500):
+            for video in item.queue_videos:
+                video_id = youtube_video_id(video.url)
+                if video_id:
+                    playlist.append({'video_id': video_id, 'item_id': item.pk, 'title': item.title,
+                                     'is_favorite': item.favorite, 'source_id': item.source_id})
+                    break
+        return JsonResponse({'videos': playlist})
+
+    page = int(request.GET.get('page', 1))
+    page_size = 50
+    queryset = queryset.only(*_LIST_ITEM_FIELDS, 'favorite').prefetch_related(*_list_journal_prefetch(request), 'music_videos')
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -1069,13 +1083,9 @@ def books_api(request):
         order_fields.append("-page_order" if sort_order == "desc" else "page_order")
         order_fields.extend([Lower("title"), "title"])
 
-    queryset = queryset.order_by(*order_fields)
+    queryset = queryset.order_by(*order_fields, "pk")
 
-    start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items, has_more, page = _list_page(queryset, request, page, page_size)
 
     items_data = []
     for item in items:
@@ -1202,21 +1212,6 @@ def history_api(request):
 
     queryset = MediaItem.objects.all()
 
-    if search:
-        normalized_query = normalize_search_text(search)
-        search_data = queryset.values_list('id', 'title', 'creators')
-        matching_ids = []
-        for item_id, title, creators in search_data:
-            target_text = normalize_search_text(title)
-            if creators and isinstance(creators, list):
-                target_text += " " + normalize_search_text(" ".join(creators))
-            elif creators and isinstance(creators, str):
-                target_text += " " + normalize_search_text(creators)
-                
-            if normalized_query in target_text:
-                matching_ids.append(item_id)
-        queryset = queryset.filter(id__in=matching_ids)
-
     if release_year:
         queryset = queryset.filter(release_date__startswith=release_year)
 
@@ -1241,6 +1236,27 @@ def history_api(request):
         else:
             queryset = queryset.filter(collections__id__in=selected_collections).distinct()
 
+    if not rewind:
+        if activity_start is not None:
+            queryset = queryset.filter(date_added__gte=_history_midnight(activity_start))
+        if activity_end is not None:
+            queryset = queryset.filter(date_added__lt=_history_midnight(activity_end))
+
+    if search:
+        normalized_query = normalize_search_text(search)
+        search_data = queryset.values_list('id', 'title', 'creators')
+        matching_ids = []
+        for item_id, title, creators in search_data:
+            target_text = normalize_search_text(title)
+            if creators and isinstance(creators, list):
+                target_text += " " + normalize_search_text(" ".join(creators))
+            elif creators and isinstance(creators, str):
+                target_text += " " + normalize_search_text(creators)
+
+            if normalized_query in target_text:
+                matching_ids.append(item_id)
+        queryset = queryset.filter(id__in=matching_ids)
+
     activity_date = None
     if rewind:
         seek_queryset = queryset
@@ -1258,10 +1274,9 @@ def history_api(request):
         )
         activity_start, activity_end = activity_date, _history_next_day(activity_date)
 
-    if activity_start is not None:
         queryset = queryset.filter(date_added__gte=_history_midnight(activity_start))
-    if activity_end is not None:
-        queryset = queryset.filter(date_added__lt=_history_midnight(activity_end))
+        if activity_end is not None:
+            queryset = queryset.filter(date_added__lt=_history_midnight(activity_end))
 
     # Pre-calculate rating order to allow sorting
     queryset = queryset.annotate(
@@ -1296,15 +1311,14 @@ def history_api(request):
             order_fields.extend(["-rating_order", Lower("title"), "title"])
 
     if order_fields:
-        queryset = queryset.order_by(*order_fields)
+        queryset = queryset.order_by(*order_fields, "pk")
     else:
-        queryset = queryset.order_by("-date_added", Lower("title"), "title")
+        queryset = queryset.order_by("-date_added", Lower("title"), "title", "pk")
 
     start = (page - 1) * page_size
-    end = start + page_size
-    items = queryset[start:end]
-
-    has_more = queryset.count() > end
+    items = list(queryset[start:start + page_size + 1])
+    has_more = len(items) > page_size
+    items = items[:page_size]
 
     items_data = []
     for item in items:
@@ -1348,116 +1362,110 @@ def history_api(request):
         response_data.update(activity_date=activity_date.isoformat(), rewind_exhausted=False)
     return JsonResponse(response_data)
 
+_FAVORITE_TYPES = {
+    'movies': 'movie', 'tv-shows': 'tv', 'anime': 'anime', 'manga': 'manga',
+    'games': 'game', 'books': 'book', 'music': 'music',
+}
+_FAVORITE_PEOPLE = {'characters': 'character', 'actors': 'actor'}
+
+
+def _favorite_media():
+    return MediaItem.objects.filter(favorite=True).only(
+        'title', 'media_type', 'cover_url', 'source', 'provider_ids',
+    ).order_by('favorite_position', 'date_added', 'pk')
+
+
+def _favorite_people():
+    return FavoritePerson.objects.only('name', 'image_url', 'type', 'person_id', 'source').order_by('position', 'pk')
+
+
+def _favorite_card(item):
+    if isinstance(item, FavoritePerson):
+        return {'id': item.pk, 'title': item.name, 'cover_url': item.image_url or '/static/core/img/placeholder.png',
+                'url': item.get_absolute_url(), 'type': 'person', 'media_type': item.type}
+
+    identity = item.source_id
+    url = '#'
+    if identity:
+        kind = item.media_type
+        if kind in ('movie', 'tv'):
+            if '_s' in str(identity):
+                url = reverse('tmdb_season_detail', args=str(identity).split('_s', 1))
+            else:
+                url = reverse('tmdb_detail', args=[kind, identity])
+        elif kind in ('anime', 'manga'):
+            url = reverse('anilist_detail', args=[item.source, kind, identity])
+        elif kind in ('game', 'book', 'music'):
+            url = reverse({'game': 'igdb_detail', 'book': 'openlib_detail', 'music': 'musicbrainz_detail'}[kind], args=[identity])
+    return {'id': item.pk, 'title': item.title, 'cover_url': item.cover_url or '/static/core/img/placeholder.png',
+            'url': url, 'type': 'media', 'media_type': item.media_type}
+
+
+def _favorite_title_matches(search, title, creators=None):
+    if not search:
+        return True
+    target = normalize_search_text(title)
+    if isinstance(creators, list):
+        target += ' ' + normalize_search_text(' '.join(map(str, creators)))
+    elif isinstance(creators, str):
+        target += ' ' + normalize_search_text(creators)
+    return search in target
+
+
 @require_GET
 def favorites_api(request):
-    category_slug = request.GET.get("category")
-    search = normalize_search_text(request.GET.get("search", "").strip())
-    page = int(request.GET.get("page", 1))
-    offset = request.GET.get("offset")
+    search = normalize_search_text(request.GET.get('search', '').strip())
     page_size = 50
+    if 'categories' in request.GET:
+        categories = list(dict.fromkeys(category for category in request.GET['categories'].split(',') if category))
+        if any(category not in _FAVORITE_TYPES and category not in _FAVORITE_PEOPLE for category in categories):
+            return JsonResponse({'error': 'Unknown favorites section.'}, status=400)
+        grouped = {category: [] for category in categories}
+        media = {kind: category for category, kind in _FAVORITE_TYPES.items() if category in grouped}
+        people = {kind: category for category, kind in _FAVORITE_PEOPLE.items() if category in grouped}
+        if media:
+            qs = _favorite_media().filter(media_type__in=media)
+            if search:
+                qs = qs.only('title', 'media_type', 'cover_url', 'source', 'provider_ids', 'creators')
+            for item in qs.iterator(chunk_size=200):
+                cards = grouped[media[item.media_type]]
+                if len(cards) <= page_size and _favorite_title_matches(search, item.title, item.creators if search else None):
+                    cards.append(_favorite_card(item))
+        if people:
+            qs = _favorite_people().filter(type__in=people)
+            for item in qs.iterator(chunk_size=200):
+                cards = grouped[people[item.type]]
+                if len(cards) <= page_size and _favorite_title_matches(search, item.name):
+                    cards.append(_favorite_card(item))
+        return JsonResponse({'sections': {
+            category: {'items': cards[:page_size], 'has_more': len(cards) > page_size}
+            for category, cards in grouped.items()
+        }})
 
-    if offset is not None:
-        start = int(offset)
+    category = request.GET.get('category')
+    try:
+        page = max(1, int(request.GET.get('page', 1)))
+        start = max(0, int(request.GET.get('offset', (page - 1) * page_size)))
+    except ValueError:
+        return JsonResponse({'error': 'Invalid favorites page.'}, status=400)
+    if category in _FAVORITE_TYPES:
+        qs = _favorite_media().filter(media_type=_FAVORITE_TYPES[category])
+        if search:
+            matches = [pk for pk, title, creators in qs.order_by().values_list('pk', 'title', 'creators')
+                       if _favorite_title_matches(search, title, creators)]
+            qs = qs.filter(pk__in=matches)
+    elif category in _FAVORITE_PEOPLE:
+        qs = _favorite_people().filter(type=_FAVORITE_PEOPLE[category])
+        if search:
+            matches = [pk for pk, name in qs.order_by().values_list('pk', 'name')
+                       if _favorite_title_matches(search, name)]
+            qs = qs.filter(pk__in=matches)
     else:
-        start = (page - 1) * page_size
+        return JsonResponse({'items': [], 'has_more': False, 'page': page})
+    items = list(qs[start:start + page_size + 1])
+    return JsonResponse({'items': [_favorite_card(item) for item in items[:page_size]],
+                         'has_more': len(items) > page_size, 'page': page})
 
-    end = start + page_size
-
-    items_data = []
-    has_more = False
-
-    # Map slug to media_type
-    slug_map = {
-        "movies": "movie",
-        "tv-shows": "tv",
-        "anime": "anime",
-        "manga": "manga",
-        "games": "game",
-        "books": "book",
-        "music": "music",
-    }
-
-    if category_slug in slug_map:
-        media_type = slug_map[category_slug]
-        qs = MediaItem.objects.filter(favorite=True, media_type=media_type).only(
-            "id", "title", "media_type", "cover_url", "source", "provider_ids",
-        ).order_by(
-            "favorite_position", "date_added"
-        )
-        if search:
-            matching_ids = []
-            for item_id, title, creators in qs.values_list('id', 'title', 'creators'):
-                target = normalize_search_text(title)
-                if isinstance(creators, list):
-                    target += " " + normalize_search_text(" ".join(creators))
-                elif isinstance(creators, str):
-                    target += " " + normalize_search_text(creators)
-                if search in target:
-                    matching_ids.append(item_id)
-            qs = qs.filter(id__in=matching_ids)
-        total = qs.count()
-        items = qs[start:end]
-        has_more = total > end
-
-        for item in items:
-            # Generate URL
-            url = "#"
-            if item.media_type in ["movie", "tv"]:
-                if "_s" in item.source_id:
-                    parts = item.source_id.split("_s")
-                    url = f"/tmdb/season/{parts[0]}/{parts[1]}/"
-                else:
-                    url = reverse("tmdb_detail", args=[item.media_type, item.source_id])
-            elif item.media_type in ["anime", "manga"]:
-                url = reverse("anilist_detail", args=[item.source, item.media_type, item.source_id])
-            elif item.media_type == "game":
-                url = reverse("igdb_detail", args=[item.source_id])
-            elif item.media_type == "book":
-                url = reverse("openlib_detail", args=[item.source_id])
-            elif item.media_type == "music":
-                url = reverse("musicbrainz_detail", args=[item.source_id])
-
-            items_data.append(
-                {
-                    "id": item.id,
-                    "title": item.title,
-                    "cover_url": item.cover_url or "/static/core/img/placeholder.png",
-                    "url": url,
-                    "type": "media",
-                    "media_type": media_type,
-                }
-            )
-
-    elif category_slug in ["characters", "actors"]:
-        p_type = "character" if category_slug == "characters" else "actor"
-        qs = FavoritePerson.objects.filter(type=p_type).only(
-            "id", "name", "image_url", "type", "person_id", "source",
-        ).order_by("position")
-        if search:
-            matching_ids = [person_id for person_id, name in qs.values_list('id', 'name')
-                            if search in normalize_search_text(name)]
-            qs = qs.filter(id__in=matching_ids)
-        total = qs.count()
-        items = qs[start:end]
-        has_more = total > end
-
-        for person in items:
-            url = "#"
-            if person.person_id:
-                url = person.get_absolute_url()
-
-            items_data.append(
-                {
-                    "id": person.id,
-                    "title": person.name,
-                    "cover_url": person.image_url or "/static/core/img/placeholder.png",
-                    "url": url,
-                    "type": "person",
-                    "media_type": category_slug,
-                }
-            )
-
-    return JsonResponse({"items": items_data, "has_more": has_more, "page": page})
 
 @require_GET
 @api_errors(provider_for_request)
@@ -1487,10 +1495,14 @@ def discover_api(request):
             )
             if isinstance(data, list):
                 data = {"results": data, "hasMore": False}
+            add_saved_discover_state(media_type, data.get('results', []))
             return JsonResponse(data)
         elif media_type in ["movie", "tv"]:
             data = get_tmdb_discover(media_type, page, query, sort, year, genre, allow_adult=allow_adult)
-            return JsonResponse(data if isinstance(data, dict) else {'results': data, 'hasMore': bool(data)})
+            if not isinstance(data, dict):
+                data = {'results': data, 'hasMore': bool(data)}
+            add_saved_discover_state(media_type, data.get('results', []))
+            return JsonResponse(data)
         elif media_type == "game":
             results = get_igdb_discover(page, query, sort, genre, platform, year, free_to_play=free_to_play, allow_adult=allow_adult)
         elif media_type == "book":
@@ -1500,6 +1512,7 @@ def discover_api(request):
         else:
             results = []
 
+        add_saved_discover_state(media_type, results)
         return JsonResponse({"results": results})
     except MusicBrainzBusy:
         raise
@@ -1576,11 +1589,9 @@ def collection_items_api(request, collection_id):
     
     start = (page - 1) * page_size
     end = start + page_size
-    items = qs[start:end]
-    
-    has_more = qs.count() > end
-    
-    data = [collection_entry_data(entry) for entry in items]
+    items = list(qs[start:end + 1])
+    has_more = len(items) > page_size
+    data = [collection_entry_data(entry) for entry in items[:page_size]]
         
     return JsonResponse({"items": data, "has_more": has_more, "page": page})
 
@@ -1613,11 +1624,11 @@ def collections_api(request):
                         if search in normalize_search_text(title)]
         qs = qs.filter(id__in=matching_ids)
     
-    total = qs.count()
-    has_more = total > end
+    collections = list(qs.annotate(item_count=Count('collectionitem')).prefetch_related(prefetch)[start:end + 1])
+    has_more = len(collections) > page_size
 
-    collections_data =[]
-    for col in qs.annotate(item_count=Count('collectionitem')).prefetch_related(prefetch)[start:end]:
+    collections_data = []
+    for col in collections[:page_size]:
             covers = [collection_preview(entry) for entry in col.preview_items]
             
             collections_data.append({

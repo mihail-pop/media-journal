@@ -581,6 +581,8 @@ def edit_item(request, item_id):
                         "personal_rating": display_rating,
                         "personal_rating_raw": item.personal_rating,
                         "notes": item.notes,
+                        "list_position_unchanged": set(changed_fields) <= {'notes', 'repeats', 'favorite', 'favorite_position'}
+                        and not {'collections', 'collections_added', 'collections_removed'}.intersection(data),
                         "progress_main": item.progress_main
                         if item.progress_main
                         else None,
@@ -773,23 +775,16 @@ def favorite_music_videos(request):
         else:
             music_items = MediaItem.objects.filter(media_type="music", favorite=True)
 
-        videos = []
-        for item in music_items:
-            for video in item.music_videos.all():
-                if video.position != 1:
-                    continue
-                url = video.url
-                if "youtube.com/watch?v=" in url:
-                    video_id = url.split("watch?v=")[1].split("&")[0]
-                    videos.append(
-                        {
-                            "video_id": video_id,
-                            "title": item.title,
-                            "item_id": item.id,
-                            "is_favorite": item.favorite,
-                            "source_id": item.source_id,
-                        }
-                    )
+        from core.models import MusicVideo
+
+        rows = MusicVideo.objects.filter(item__in=music_items, position=1).order_by(
+            'item_id', '-is_favorite', 'date_added', 'pk',
+        ).values_list('url', 'item__title', 'item_id', 'item__favorite', 'item__source', 'item__provider_ids')
+        videos = [
+            {'video_id': url.split('watch?v=')[1].split('&')[0], 'title': title, 'item_id': item_id,
+             'is_favorite': favorite, 'source_id': provider_ids.get(source)}
+            for url, title, item_id, favorite, source, provider_ids in rows if 'youtube.com/watch?v=' in url
+        ]
 
         return JsonResponse({"videos": videos})
     except Exception as e:

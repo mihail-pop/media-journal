@@ -1,19 +1,18 @@
 """Read-only yearly summaries from library dates and recorded activity."""
 
-import re
 from calendar import month_name
 from collections import Counter
 from datetime import datetime
 from heapq import heappush, heappushpop, nlargest
-from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
-from django.db.models import Count, Q, Sum
+from django.db.models import Case, Count, IntegerField, Q, Sum, When
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from core.models import AppSettings, MediaItem, MediaItemActivity, MusicPlay, MusicVideo, default_favorite_sections_order
 from core.services.g_utils import rating_to_display
+from core.services.m_music import youtube_video_id
 
 
 MEDIA_LABELS = {
@@ -410,33 +409,6 @@ def _tracked_stats(year, start, end, completed_anime=None):
     }
 
 
-def _youtube_video_id(url):
-    """Extract a playable ID from a supported saved YouTube URL."""
-    if not isinstance(url, str):
-        return None
-    url = url.strip()
-    try:
-        parsed = urlsplit(url)
-        if not parsed.netloc and not parsed.scheme:
-            parsed = urlsplit(f'https://{url}')
-        if parsed.scheme not in ('', 'http', 'https') or parsed.username or parsed.password:
-            return None
-        host = (parsed.hostname or '').lower().rstrip('.')
-    except ValueError:
-        return None
-    parts = parsed.path.strip('/').split('/')
-    video_id = None
-    if host in ('youtu.be', 'www.youtu.be') and len(parts) == 1:
-        video_id = parts[0]
-    elif host in ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
-                  'youtube-nocookie.com', 'www.youtube-nocookie.com'):
-        if parts == ['watch']:
-            video_id = parse_qs(parsed.query).get('v', [None])[0]
-        elif len(parts) == 2 and parts[0] in ('embed', 'v', 'shorts', 'live'):
-            video_id = parts[1]
-    return video_id if isinstance(video_id, str) and re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id) else None
-
-
 def _music_stats(year, start, end, rating_mode):
     plays = MusicPlay.objects.filter(played_at__gte=start, played_at__lt=end)
     qualified = Q(qualified=True)
@@ -459,7 +431,7 @@ def _music_stats(year, start, end, rating_mode):
             item_id = video['item_id']
             if item_id in current_videos:
                 continue
-            video_id = _youtube_video_id(video['url'])
+            video_id = youtube_video_id(video['url'])
             if video_id:
                 current_videos[item_id] = video_id
                 if len(current_videos) == len(rows):
@@ -570,6 +542,51 @@ def _media_summaries(year, completed_rows, tracked, music, media_order, rating_m
     }
 
 
+def _review_highlights(rows, rating_mode):
+    if rating_mode == 'faces':
+        return set()
+    groups = {}
+    for row in rows:
+        score = row['personal_rating']
+        if score and 0 < score <= 100:
+            rating = rating_to_display(score, rating_mode)
+            groups.setdefault(rating, set()).add(row['id'])
+    if len(groups) < 2:
+        return set()
+    highlights = set()
+    for score in sorted(groups, reverse=True):
+        if len(highlights) + len(groups[score]) > 5:
+            break
+        highlights.update(groups[score])
+    return highlights if len(highlights) >= 3 else set()
+
+
+def year_review_completed_page(year, app_settings, month, offset, limit):
+    start, end = year_bounds(year)
+    items = MediaItem.objects.filter(
+        date_added__gte=start, date_added__lt=end, status='completed',
+    )
+    rating_mode = app_settings.rating_mode if app_settings else 'faces'
+    if rating_mode not in ('faces', 'stars_5', 'scale_10', 'scale_100'):
+        rating_mode = 'faces'
+    highlights = (_review_highlights(items.values('id', 'personal_rating'), rating_mode)
+                  if rating_mode != 'faces' else set())
+    if month:
+        first = start.replace(month=month)
+        last = end if month == 12 else start.replace(month=month + 1)
+        items = items.filter(date_added__gte=first, date_added__lt=last)
+    order = _media_order(app_settings)
+    items = items.order_by(Case(
+        *(When(media_type=kind, then=index) for index, kind in enumerate(order)),
+        default=len(order), output_field=IntegerField(),
+    ), '-date_added', '-pk')
+    total = items.count()
+    cards = [_card(row, year, rating_mode) for row in items.values(*CARD_FIELDS)[offset:offset + limit]]
+    for card in cards:
+        card['highlight'] = card['id'] in highlights
+    return {'items': cards, 'total': total}
+
+
 def build_year_review(year=None, app_settings=None):
     latest_year = year_review_calendar()['latest_year']
     year = latest_year if year is None else int(year)
@@ -599,19 +616,9 @@ def build_year_review(year=None, app_settings=None):
 
     rated = [card for card in completed if card['rating'] is not None]
     rating = _rating_stats(completed, completed_rows, rating_mode)
-    if rating_mode != 'faces':
-        groups = {}
-        for card in rated:
-            groups.setdefault(card['rating'], []).append(card)
-        highlights = []
-        if len(groups) > 1:
-            for score in sorted(groups, reverse=True):
-                if len(highlights) + len(groups[score]) > 5:
-                    break
-                highlights.extend(groups[score])
-            if len(highlights) >= 3:
-                for card in highlights:
-                    card['highlight'] = True
+    highlights = _review_highlights(completed_rows, rating_mode)
+    for card in rated:
+        card['highlight'] = card['id'] in highlights
 
     media_counts = Counter(card['media_type'] for card in completed)
     month_counts = Counter(card['month'] for card in completed)

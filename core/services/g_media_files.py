@@ -1,9 +1,12 @@
 """Track files created by a media operation until its database writes succeed."""
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from threading import Lock
 from urllib.parse import quote, unquote
 from uuid import uuid4
 import logging
+import os
 
 from django.apps import apps
 from django.conf import settings
@@ -14,6 +17,10 @@ from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 current_downloads = ContextVar('refresh_downloads', default=None)
+SCREENSHOT_STAGING = '.media-journal-screenshot-uploads'
+_backup_media_lock = Lock()
+_backup_readers = 0
+_deferred_media_removals = set()
 STRUCTURAL_IMAGE_FIELDS = ('cast', 'seasons', 'episodes', 'related_titles')
 STORED_MEDIA_FIELDS = {
     'core.mediaitem': ('cover_url', 'banner_url', 'cast', 'seasons', 'episodes', 'related_titles'),
@@ -66,8 +73,37 @@ def remove_media_files(paths):
             logger.warning('Could not remove an unused media file: %s', path)
 
 
+@contextmanager
+def preserve_backup_media():
+    global _backup_readers
+    with _backup_media_lock:
+        _backup_readers += 1
+    try:
+        yield
+    finally:
+        with _backup_media_lock:
+            _backup_readers -= 1
+            if _backup_readers == 0:
+                pending = _deferred_media_removals.copy()
+                _deferred_media_removals.clear()
+                try:
+                    _remove_replaced_media_files(pending)
+                except Exception:
+                    logger.exception('Could not clean up replaced media after backup.')
+
+
 def remove_replaced_media_files(paths):
     """Delete previous files after commit, retaining files shared by another record."""
+    if not paths:
+        return
+    with _backup_media_lock:
+        if _backup_readers:
+            _deferred_media_removals.update(paths)
+        else:
+            _remove_replaced_media_files(paths)
+
+
+def _remove_replaced_media_files(paths):
     candidates = set(paths)
     if not candidates:
         return
@@ -127,15 +163,30 @@ class MediaFileBatch:
         self.keep(paths)
         transaction.on_commit(self.mark_committed)
 
-    def save_upload(self, name, file):
+    def _upload_name(self, name):
         from core.services.g_utils import get_sharded_path
 
         path = Path(name)
-        name = get_sharded_path(path.with_stem(f'{path.stem}_{uuid4().hex}').as_posix())
+        return get_sharded_path(path.with_stem(f'{path.stem}_{uuid4().hex}').as_posix())
+
+    def save_upload(self, name, file):
+        name = self._upload_name(name)
         self.created.update(media_paths(default_storage.url(name)))
         stored_url = default_storage.url(default_storage.save(name, file))
         self.created.update(media_paths(stored_url))
         return stored_url
+
+    def move_upload(self, name, staged):
+        name = self._upload_name(name)
+        url = default_storage.url(name)
+        target = Path(default_storage.path(name))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self.created.update(media_paths(url))
+        os.replace(staged, target)
+        permissions = settings.FILE_UPLOAD_PERMISSIONS
+        if permissions is not None:
+            target.chmod(permissions)
+        return url
 
     def mark_committed(self):
         # Later cleanup errors must never delete files the database now uses.

@@ -365,12 +365,34 @@ def _sync_tmdb_tv(items, result):
     api_key = _tmdb_key(items, result)
     if not api_key:
         return
-    known_seasons = {}
-    for item in items:
-        known_seasons[item.pk] = {
-            identity[0] for event in _api_events(item)
-            if (identity := _parse_tv_episodes(event.title)) is not None
-        }
+    known_seasons = defaultdict(set)
+    titles = CalendarEvent.objects.filter(item_id__in=[item.pk for item in items], is_custom=False).values_list('item_id', 'title')
+    for item_id, title in titles.iterator(chunk_size=500):
+        if (identity := _parse_tv_episodes(title)) is not None:
+            known_seasons[item_id].add(identity[0])
+
+    season_requests = {}
+    season_lock = threading.Lock()
+
+    def fetch_season(base_id, number):
+        key = (base_id, number)
+        with season_lock:
+            pending = season_requests.get(key)
+            if pending is None:
+                pending = season_requests[key] = concurrent.futures.Future()
+                owner = True
+            else:
+                owner = False
+        if owner:
+            try:
+                data = _request_json('tmdb', 'get', f"https://api.themoviedb.org/3/tv/{base_id}/season/{number}",
+                                     params={'api_key': api_key}, result=result)
+                if not isinstance(data, dict) or not isinstance(data.get('episodes'), list):
+                    raise _RequestFailure('The season response is incomplete.')
+                pending.set_result(data['episodes'])
+            except Exception as error:
+                pending.set_exception(error)
+        return pending.result()
 
     def fetch(item):
         try:
@@ -393,12 +415,7 @@ def _sync_tmdb_tv(items, result):
                         season_numbers.add(int(episode['season_number']))
             seasons = {}
             for number in sorted(season_numbers):
-                data = _request_json('tmdb', 'get',
-                    f"https://api.themoviedb.org/3/tv/{base_id}/season/{number}",
-                    params={'api_key': api_key}, result=result)
-                if not isinstance(data, dict) or not isinstance(data.get('episodes'), list):
-                    raise _RequestFailure('The season response is incomplete.')
-                seasons[number] = data['episodes']
+                seasons[number] = fetch_season(base_id, number)
             return item, seasons, selected, None
         except Exception as error:
             return item, None, None, error

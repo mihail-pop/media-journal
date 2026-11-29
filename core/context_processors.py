@@ -1,9 +1,15 @@
 from .models import AppSettings, NavItem, default_live_search_settings, default_list_card_overlay_settings
 
 
+def request_app_settings(request):
+    if not hasattr(request, '_app_settings'):
+        request._app_settings = AppSettings.objects.first()
+    return request._app_settings
+
+
 def nav_items(request):
     items = list(NavItem.objects.filter(visible=True).order_by("position"))
-    settings = AppSettings.objects.first()
+    settings = request_app_settings(request)
     extra_search_options = {
         'person': settings.show_people_in_search if settings else True,
         'character': settings.show_characters_in_search if settings else False,

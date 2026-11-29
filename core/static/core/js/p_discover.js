@@ -146,6 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = cardStates.get(card);
     const btn = card.querySelector('.add-to-list-btn');
     state.saved = saved;
+    state.item.in_list = saved;
     btn.classList.toggle('in-list', saved);
     btn.classList.toggle('not-in-list', !saved);
     btn.disabled = saved;
@@ -169,7 +170,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let request;
     request = (async () => {
       try {
-        const params = new URLSearchParams({ source: state.item.source || getSourceFromMediaType(state.item.media_type), source_id: state.item.id });
+        const params = new URLSearchParams({ source: state.item.source || getSourceFromMediaType(state.item.media_type),
+          source_id: state.item.id, media_type: state.item.media_type });
         if (state.item.mal_id) params.set('mal_id', state.item.mal_id);
         const response = await fetch('/api/check_in_list/?' + params, { cache: 'no-store' });
         const data = await response.json();
@@ -188,11 +190,11 @@ document.addEventListener('DOMContentLoaded', () => {
     return request;
   }
 
-  function bindCard(card, item, check = true) {
+  function bindCard(card, item, stale) {
     const btn = card.querySelector('.add-to-list-btn');
     const saved = btn.classList.contains('in-list') || btn.textContent.trim() === '✓';
     cardStates.set(card, { item, key: [item.source || getSourceFromMediaType(item.media_type), item.media_type, item.id].join(':'),
-      saved, stale: true, version: 0, checking: null, saving: false, timer: null });
+      saved, stale, version: 0, checking: null, saving: false, timer: null });
     btn.style.removeProperty('background');
     renderSavedState(card, saved);
     card.addEventListener('mouseenter', event => {
@@ -202,7 +204,6 @@ document.addEventListener('DOMContentLoaded', () => {
       showTooltip(event, item);
     });
     card.addEventListener('mouseleave', () => { btn.style.display = 'none'; hideTooltip(); });
-    if (check) refreshCardState(card);
   }
 
   function refreshReturnedCards() {
@@ -232,7 +233,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return null;
   }
 
-  function createCard(item, saved = false, check = true) {
+  function createCard(item, saved = item.in_list === true, stale = false) {
     const card = document.createElement('div');
     card.className = 'card';
     card.dataset.type = item.media_type;
@@ -266,7 +267,7 @@ document.addEventListener('DOMContentLoaded', () => {
     title.textContent = item.title || '';
     link.append(image, button);
     card.append(link, title);
-    bindCard(card, item, check);
+    bindCard(card, item, stale);
     return card;
   }
 
@@ -381,14 +382,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
   
-  function appendDiscoverResults(items) {
+  function appendDiscoverResults(items, stale = false) {
     items.forEach(item => {
       // The IGDB slug match can reappear on a later page of the normal search.
       const dedupeResult = item.source === 'tmdb' || item.source === 'igdb';
       const key = `${item.media_type}:${item.id}`;
       if (dedupeResult && renderedItems.has(key)) return;
 
-      const card = createCard(item);
+      const card = createCard(item, item.in_list === true, stale || typeof item.in_list !== 'boolean');
       cardGrid.appendChild(card);
       if (dedupeResult) renderedItems.add(key);
     });
@@ -409,7 +410,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Check cache first
     if (pageCache.has(cacheKey)) {
       const cachedData = pageCache.get(cacheKey);
-      appendDiscoverResults(cachedData.results);
+      appendDiscoverResults(cachedData.results, true);
       hasMorePages = hasMoreResults(cachedData);
       return;
     }
