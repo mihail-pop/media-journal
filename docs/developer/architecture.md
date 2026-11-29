@@ -1,93 +1,60 @@
 # Architecture
 
-This page outlines the technologies used to build Media Journal and how the codebase is structured.
-
 ## Tech Stack
 
-Media Journal is built as a monolithic web application to keep self-hosting simple and reliable.
-
-* **Backend:** Django (Python 3.13)
-* **Database:** SQLite. It only allows one write at a time but because the app is meant for single-user or small family use it's good enough and doesn't require any extra database setup.
-* **Frontend:** Vanilla JavaScript, HTML and CSS
-* **Database for the Community Page:** Realtime Database from Firebase
+* Django on Python 3.13 for the backend
+* SQLite for the local library and settings
+* HTML, CSS and vanilla JavaScript for the frontend
+* Firebase Realtime Database for Community posts, comments and likes
 
 ## Minimal Dependencies
 
-I intentionally keep the requirements as small as possible. I don't want to use external libraries unless they are truly needed. This is to future-proof the app so it doesn't depend on separate third-party packages that might break or get abandoned over time. 
-
-The main `requirements.txt` is extremely lightweight:
-```text
-Django==5.2.18
-requests==2.32.3
-whitenoise==6.11.0
-waitress==3.0.2
-```
-
-For development the `requirements-dev.txt` includes the base requirements plus the documentation tools:
-```text
--r requirements.txt
-mkdocs-material==9.*
-```
-I use MkDocs for building this documentation and Ruff for general code checking and formatting.
-
+`requirements.txt` pins the runtime dependencies. `requirements-dev.txt` includes those dependencies and MkDocs Material for the documentation. Ruff settings are in `pyproject.toml`.
 
 ## Production Serving
 
-When users run the app natively (where debug mode is off by default) the app uses a couple of extra tools to run efficiently:
-
-* **WhiteNoise:** Used to serve static files (CSS, JS, images) directly through the Python web app so users don't have to set up a reverse proxy like Nginx.
-* **Waitress:** A production-quality WSGI server used to run the app on Windows, Linux and Mac instead of Django's default development server. Users can choose to use Waitress or the default runserver depending on what they need.
+Waitress serves the app in Docker, in the Windows installer and in the manual setup guides. WhiteNoise serves the static files collected by `manage.py collectstatic`. Use Django's `runserver` for local development.
 
 ## External APIs
 
-I use well-known free APIs that are more likely to last for years to come. The backend makes these requests, parses the JSON data and formats it before saving it locally.
+The provider adapters in `core/services/` fetch and format metadata before saving it locally. `core/services/g_api_errors.py` handles shared failure cases such as outages, rate limits and missing credentials. See [Where the data comes from](../app-guide/how-it-works.md#1-where-the-data-comes-from) for the providers used by each media type.
 
-* **TMDB:** Movies and TV shows
-* **AniList:** Anime and Manga
-* **IGDB:** Games
-* **OpenLibrary:** Books
-* **MusicBrainz & YouTube Search:** Music
-
-TMDB also supplies people, while AniList supplies characters and staff. Person URLs include the provider, such as `/person/tmdb/123/` or `/person/anilist/456/`. Custom people use `/person/custom/custom_.../`, and characters use `/character/123/`. Old `/person/actor/.../` and `/person/character/.../` links still redirect to the current routes.
-
-Provider requests share error handling for unavailable APIs, rate limits and missing credentials. The interface links these failures to the API status checks or credentials page without making a separate health-check request for every action.
+People use provider-specific routes such as `/person/tmdb/123/` or `/person/anilist/456/`. Custom people use `/person/custom/custom_.../` and characters use `/character/123/`. Legacy actor and character URLs redirect to the current routes.
 
 ## Details Page Data
 
-Overview renders saved item data without provider calls. Extra tabs share an on-demand data bundle. `p_details_tabs.js` caches these bundles in session storage for up to 20 minutes, with limits of 20 items and roughly 2 MB. AniList character and staff lists request additional pages on scroll. Trailer thumbnails become embedded players only when opened, rather than loading all the iframes at once.
+On saved items, Overview uses local data. `p_details_tabs.js` fetches a shared bundle for extra tabs and caches it in session storage for up to 20 minutes, with limits of 20 items and about 2 MB. Long AniList character and staff lists load more as you scroll. Trailers embed a player only when opened.
 
 ## Recorded Activity and Year in Review
 
-`MediaItemActivity` stores changes to progress, status and repeats alongside explicit edits. It keeps before/after values, including decreases, so corrections can be handled without treating old totals as new consumption. This history is separate from the editable Activity Date and manual journal logs.
+`core/services/g_activity.py` records progress changes in the same transaction as the item edit. The music player keeps pending listening sessions in browser storage and sends them when a session starts or closes.
 
-The music player keeps pending listening sessions in persistent browser storage and sends them when a session starts or closes. Each session has a unique event ID so retries can update listening time without duplicating a play. News uses the same player but does not enter music listening statistics. Year in Review aggregates the saved library and these records without fetching provider metadata.
+`core/services/p_year_review.py` combines the library and recorded activity to build each review using local data.
 
 ## Video News
 
-The News page reads recent YouTube RSS videos from built-in and user-added channels. Custom sources are stored in `NewsChannel`, while disabled built-in sources are kept in app settings. The app does not maintain an archive of old news videos.
+`core/services/p_news.py` reads recent videos from YouTube RSS feeds. `NewsChannel` holds user-added channels and `AppSettings` tracks disabled built-in channels.
 
 ## Music Player and Home Screen Installation
 
-The main app still uses normal Django page navigation. The in-page YouTube player reloads between pages, while `/music/player/` runs it in a separate pop-out window so playback can continue. Player mode, position and pop-out size are saved in browser storage.
+`/music/player/` keeps the pop-out player in a separate window during normal page navigation. The player stores its mode, position and pop-out size in browser storage.
 
-The web app manifest is generated at `/manifest.webmanifest` with relative app URLs, so each installation can use its own address. Home screen installation does not add offline caching or a service worker; the server must remain reachable.
+`/manifest.webmanifest` uses relative URLs so it works at each installation's address. The installed web app still needs a connection to Media Journal.
 
 ## Windows Installer
 
-The installer source is in `installer/windows/`. It downloads the latest stable release and uses private Python environments rather than the user's system Python. Application versions live in `releases/`, while the database, media and other persistent data stay in `library/`. The launcher runs Waitress and supports manual startup, startup after sign-in or a Windows service before sign-in.
+The installer source is in `installer/windows/`. It downloads the latest stable release and runs it with its own Python environment. Release files live in `releases/` and the user's library lives in `library/`.
 
-The Windows installer GitHub Actions workflow builds `MediaJournalSetup.exe` and its checksum when a release is published, then attaches them to stable releases. Build instructions and installation details are in [installer/windows/BUILDING.md](https://github.com/mihail-pop/media-journal/blob/main/installer/windows/BUILDING.md).
+The GitHub Actions workflow builds `MediaJournalSetup.exe` and its SHA-256 checksum, then attaches them to published stable releases. [Installer build guide](https://github.com/mihail-pop/media-journal/blob/main/installer/windows/BUILDING.md)
 
 ## CSV Transfer
 
-The transfer views and services handle CSV upload, field and value mapping, provider matching, review and import/export progress. Jobs run in background threads, with staging data in `data/transfer/` rather than new library models. Imports reuse the normal provider loaders with database writes deferred until an item is ready to save. No additional runtime dependency is needed.
+`core/views/p_transfer.py` handles upload and progress endpoints. `core/services/g_transfer.py` handles field mapping, provider matching, review and import/export jobs. See [Backups and CSV Transfer](database.md#backups-and-csv-transfer) for how staging and library writes are handled.
 
 ## File Naming Conventions
 
-To keep the codebase manageable without creating deeply nested folder structures I use a specific prefix naming convention. Files that belong to the same logical cluster share the same prefix across views, services, templates and static files.
+Routes are defined in `media_journal/urls.py`. Pages use views in `core/views/`, templates in `core/templates/core/` and CSS and JavaScript in `core/static/core/`. Files for the same feature share a prefix across folders.
 
-* **`g_` (General):** Files used across multiple pages (e.g. `g_base.html`, `g_edit_modal.js`).
-* **`p_` (Page):** Files specific to a standalone page (e.g. `p_home.html`, `p_calendar.py`, `p_settings.css`).
-* **`m_` (Media):** Files for pages or functionalities that are mainly for media items (e.g. `m_lists.js`, `m_games.html`).
-
-Because of this you can use the "Go to File" shortcut in Visual Studio Code (`Ctrl + P` or `Cmd + P`), type `p_home` and instantly see the HTML, CSS, JS and Python view files grouped together in the dropdown.
+* **`g_`** for shared code, such as `g_base.html` and `g_edit_modal.js`
+* **`p_`** for specific pages, such as `p_home.html` and `p_home.js`
+* **`m_`** for media item features, such as `m_lists.js` and `m_games.html`

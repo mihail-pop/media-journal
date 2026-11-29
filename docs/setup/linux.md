@@ -1,107 +1,81 @@
-## Setup for Linux (Ubuntu/Debian)
+# Setup for Linux (Ubuntu/Debian)
 
-1. Open your terminal and install Python, pip, virtual environment tools and Git:  
+1. Install Python 3.13 and Git.
+
     ```sh
     sudo apt update
-    sudo apt install python3 python3-pip python3-venv git
+    sudo apt install python3.13 python3.13-venv git
     ```
 
-2. Navigate to the folder where you want the app installed and clone the repository:  
+    If APT reports that the Python packages are unavailable, install Git with `sudo apt install git` and run `uv python install 3.13` after [installing uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+2. Open a terminal in the folder where you want to keep the app.
+
     ```sh
-    git clone https://github.com/mihail-pop/media-journal
+    git clone https://github.com/mihail-pop/media-journal.git
     cd media-journal
+    python3.13 -m venv venv
     ```
 
-3. Create and activate a Virtual Environment:
+3. Install the dependencies, set up the database and collect static files.
+
     ```sh
-    python3 -m venv venv
-    source venv/bin/activate
+    venv/bin/python -m pip install -r requirements.txt
+    venv/bin/python manage.py migrate
+    venv/bin/python manage.py collectstatic --noinput
     ```
 
-4. Install the dependencies:  
+4. Start Media Journal. Replace `Europe/London` with your timezone.
+
     ```sh
-    pip install -r requirements.txt
+    TZ=Europe/London venv/bin/python -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
     ```
 
-5. Create the database:  
-    ```sh
-    python manage.py migrate
-    ```
+5. Open [http://localhost:8090](http://localhost:8090) and add your keys in **Settings → API Keys**. To stop the app, press `Ctrl+C` in the terminal.
 
-6. Generate static files (required after every update):  
-    ```sh
-    python manage.py collectstatic --noinput
-    ```
+## Access from Other Devices
 
-7. Start the app:  
-    ```sh
-    TZ=Europe/London python manage.py runserver 0.0.0.0:8000 --noreload
-    ```  
-    Or use this command if you plan to run it on a machine 24/7:  
-    ```sh
-    TZ=Europe/London python -m waitress --listen=0.0.0.0:8000 --threads=8 media_journal.wsgi:application
-    ```
-    *(Replace `Europe/London` with your local timezone. You can find a clean list of supported timezones [here](https://www.php.net/manual/en/timezones.php)).*
+Run `hostname -I` to find the host's IP address. On a device on the same network, open an address like `http://192.168.1.15:8090`.
 
-8. Open the app in your browser at: [http://localhost:8000](http://localhost:8000)
+## Start at Boot
 
-9. Inside the app navigate to **Settings → API Keys**.
-    You will need to add your own API keys. In that section there are instructions on how to obtain them.
+Open the service file with `sudo nano /etc/systemd/system/mediajournal.service`. Paste the configuration below and replace the username, project paths and timezone.
 
----
-
-### Access from Other Devices
-To access the app from your phone, tablet or other devices on the same Wi-Fi network, use your computer's IP address instead of `localhost`. 
-
-You can find your IP address by running this command in the terminal:
-```sh
-hostname -I
-```
-*(Example: Once you find it, you would type `http://192.168.1.15:8000` into your phone's browser).*
-
----
-
-### Run Automatically on Boot
-To make the app start automatically and silently in the background when your Linux machine boots up, you can use Linux's built-in service manager called `systemd`.
-
-**1. Create the Service File:**  
-Open your terminal and create a new service file using the `nano` text editor:
-```sh
-sudo nano /etc/systemd/system/mediajournal.service
-```
-
-**2. Add the Configuration:**  
-Paste the following code into the terminal. **Make sure to replace** `/PATH/TO/YOUR/` with the actual path to your folder and change `YOUR_LINUX_USERNAME` to your actual username.
 ```ini
 [Unit]
-Description=Media Journal Waitress Server
+Description=Media Journal
 After=network.target
 
 [Service]
 User=YOUR_LINUX_USERNAME
 WorkingDirectory=/PATH/TO/YOUR/media-journal
-# Replace Europe/London with your local timezone
 Environment="TZ=Europe/London"
-ExecStart=/PATH/TO/YOUR/media-journal/venv/bin/python -m waitress --listen=0.0.0.0:8000 --threads=8 media_journal.wsgi:application
-Restart=always
+ExecStart="/PATH/TO/YOUR/media-journal/venv/bin/python" -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
+Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target
 ```
-*(To save and exit nano: Press `Ctrl+O`, `Enter`, then `Ctrl+X`).*
-> For timezone you can find a clean list of supported timezones [here](https://www.php.net/manual/en/timezones.php).  
 
-**3. Activate the Service:**  
-Run these three commands to tell Linux to read your new file, start the app right now and enable it to start on every future boot:
+In nano, press `Ctrl+O`, then `Enter` to save and `Ctrl+X` to exit. Stop any copy running in your terminal before starting the service.
+
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl start mediajournal
-sudo systemctl enable mediajournal
+sudo systemctl enable --now mediajournal
 ```
 
----
+## Updating
 
-If you want to access the app from outside your local Wi-Fi network, check the following guides:
+Make a backup in **Settings → Backup**, then stop the app. If it runs as a service, use `sudo systemctl stop mediajournal`. From the project folder, run the update commands.
+
+```sh
+git pull
+venv/bin/python -m pip install -r requirements.txt
+venv/bin/python manage.py migrate
+venv/bin/python manage.py collectstatic --noinput
+```
+
+Start the app again. For the service, use `sudo systemctl start mediajournal`.
 
 <div markdown="1" style="display: flex; justify-content: center; gap: 15px; flex-wrap: wrap;">
 

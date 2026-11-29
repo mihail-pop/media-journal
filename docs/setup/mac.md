@@ -1,75 +1,40 @@
-## Setup for Mac
+# Setup for Mac
 
-1. Download [Python 3.13.0](https://www.python.org/downloads/release/python-3130/).  
-    Run the installer. *(Note: After installation finishes, open your **Applications** folder, open the **Python 3.13** folder and double-click `Install Certificates.command`. This ensures the app can safely connect to APIs).*
+1. Install [Python 3.13](https://www.python.org/downloads/macos/), then run `Install Certificates.command` from the **Python 3.13** folder in Applications.
+2. Open Terminal in the folder where you want to keep the app. Use your home folder (`cd ~`) if you plan to enable automatic startup. To open another folder, type `cd` followed by a space, drag the folder from Finder into Terminal and press **Enter**.
+3. Clone the repository and create the virtual environment.
 
-2. Open a terminal inside the folder where you want the app installed:  
-    Press `Cmd + Space`, type **Terminal** and press Enter. 
-    Type `cd ` *(with a space after it)*, drag the folder you want to use from Finder directly into the terminal window and press **Enter**.
-
-3. Clone the repository:  
     ```sh
-    git clone https://github.com/mihail-pop/media-journal
-    ```  
-    *(Note: If you don't have Git installed, your Mac will automatically pop up a window asking to install "Command Line Developer Tools". Click Install, wait for it to finish and run the command again).*
-
-    Then navigate into the newly created folder:
-    ```sh
+    git clone https://github.com/mihail-pop/media-journal.git
     cd media-journal
+    python3.13 -m venv venv
     ```
 
-4. Create and activate a Virtual Environment:
-    *(This keeps the app's dependencies separate from your other Python projects).*
+    If macOS offers to install the Command Line Developer Tools when you run `git`, install them and try again.
+
+4. Install the dependencies, set up the database and collect static files.
+
     ```sh
-    python3 -m venv venv
-    source venv/bin/activate
+    venv/bin/python -m pip install -r requirements.txt
+    venv/bin/python manage.py migrate
+    venv/bin/python manage.py collectstatic --noinput
     ```
 
-5. Install the dependencies:  
+5. Start Media Journal. Replace `Europe/London` with your timezone.
+
     ```sh
-    pip3 install -r requirements.txt
+    TZ=Europe/London venv/bin/python -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
     ```
 
-6. Create the database:  
-    ```sh
-    python3 manage.py migrate
-    ```
+6. Open [http://localhost:8090](http://localhost:8090) and add your keys in **Settings → API Keys**. Press `Ctrl+C` in Terminal to stop the app before enabling either startup option below.
 
-7. Generate static files (required after every update):  
-    ```sh
-    python3 manage.py collectstatic --noinput
-    ```
+## Access from Other Devices
 
-8. Start the app:  
-    ```sh
-    TZ=Europe/London python3 manage.py runserver 0.0.0.0:8000 --noreload
-    ```  
-    Or use this command if you plan to run it on a machine 24/7:  
-    ```sh
-    TZ=Europe/London python3 -m waitress --listen=0.0.0.0:8000 --threads=8 media_journal.wsgi:application
-    ```
-    *(Replace `Europe/London` with your local timezone. You can find a clean list of supported timezones [here](https://www.php.net/manual/en/timezones.php)).*
+Hold **Option** and click the Wi-Fi icon to find your Mac's IP address. On a device on the same network, open an address like `http://192.168.1.15:8090`.
 
-9. Open the app in your browser at: [http://localhost:8000](http://localhost:8000)
+## Start at Sign-in
 
-10. Inside the app navigate to **Settings → API Keys**.
-    You will need to add your own API keys. In that section there are instructions on how to obtain them.
-
----
-
-### Access from Other Devices
-To access the app from your phone, tablet or other devices on the same Wi-Fi network, use your Mac's IP address instead of `localhost`. 
-
-You can easily find your IP Address by holding down the **Option (⌥)** key and clicking the **Wi-Fi icon** in your top menu bar. Look for `IP Address`.  
-*(Example: Once you find it, you would type `http://192.168.1.15:8000` into your phone's browser).*
-
----
-
-### Run Automatically on Startup
-To make the app start automatically and silently in the background when you log into your Mac, you can use the built-in macOS service manager (`launchd`). No third-party apps are needed.
-
-**1. Create the Service File:**  
-Open a plain text editor (like TextEdit) and create a file called `com.mediajournal.plist`. Paste the following code into it, replacing `/PATH/TO/YOUR/` with the actual path to your `media-journal` folder.
+Run `mkdir -p ~/Library/LaunchAgents`, then save the following as a plain-text file at `~/Library/LaunchAgents/com.mediajournal.plist`. Replace both project paths and the timezone.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,16 +47,15 @@ Open a plain text editor (like TextEdit) and create a file called `com.mediajour
     <string>/PATH/TO/YOUR/media-journal</string>
     <key>EnvironmentVariables</key>
     <dict>
-        <!-- Replace Europe/London with your local timezone -->
         <key>TZ</key>
         <string>Europe/London</string>
     </dict>
     <key>ProgramArguments</key>
     <array>
-        <string>/PATH/TO/YOUR/media-journal/venv/bin/python3</string>
+        <string>/PATH/TO/YOUR/media-journal/venv/bin/python</string>
         <string>-m</string>
         <string>waitress</string>
-        <string>--listen=0.0.0.0:8000</string>
+        <string>--listen=0.0.0.0:8090</string>
         <string>--threads=8</string>
         <string>media_journal.wsgi:application</string>
     </array>
@@ -100,34 +64,43 @@ Open a plain text editor (like TextEdit) and create a file called `com.mediajour
 </dict>
 </plist>
 ```
-> For timezone you can find a clean list of supported timezones [here](https://www.php.net/manual/en/timezones.php).  
 
-**2. Move the file to your hidden LaunchAgents folder:**  
-In Finder, press `Cmd + Shift + G`, type `~/Library/LaunchAgents/` and press Enter. Drag your `com.mediajournal.plist` file into this folder.
+Load the agent in Terminal.
 
-**3. Activate the Service:**  
-Open Terminal and run this command:
 ```sh
-launchctl load ~/Library/LaunchAgents/com.mediajournal.plist
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.mediajournal.plist
 ```
-The app will now run silently in the background every time you log in! *(To stop it manually, run the same command but replace `load` with `unload`)*.
 
----
+To stop it for the current session, replace `bootstrap` with `bootout`.
 
-### Run Automatically on Boot
-If you want the app to start before you log into your Mac, you can start it as a system service. You can do this by using the exact same `.plist` file from the previous step, but placing it in the System Daemon folder instead.
+## Start Before Sign-in
 
-1. Follow **Step 1** above to create the `.plist` file.
-2. In Finder, press `Cmd + Shift + G` and go to `/Library/LaunchDaemons/` *(Notice there is no `~` at the start of this path!)*.
-3. Drag the `.plist` file into this folder. It will ask for your Mac admin password to confirm.
-4. Activate the background boot service by running this command in Terminal:
-    ```sh
-    sudo launchctl load /Library/LaunchDaemons/com.mediajournal.plist
-    ```
+Use a LaunchDaemon instead of the sign-in agent. Save a copy of the plist above as `com.mediajournal.plist` in the project folder and add these lines inside its main `<dict>`. Use the short username of the Mac account that owns the project.
 
----
+```xml
+<key>UserName</key>
+<string>YOUR_MAC_USERNAME</string>
+```
 
-If you want to access the app from outside your local Wi-Fi network, check the following guides:
+From the project folder, install and start the daemon.
+
+```sh
+sudo install -o root -g wheel -m 600 com.mediajournal.plist /Library/LaunchDaemons/com.mediajournal.plist
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.mediajournal.plist
+```
+
+To stop it, run `sudo launchctl bootout system /Library/LaunchDaemons/com.mediajournal.plist`.
+
+## Updating
+
+Make a backup in **Settings → Backup**, then stop the app. From the project folder, run the update commands and start the app again.
+
+```sh
+git pull
+venv/bin/python -m pip install -r requirements.txt
+venv/bin/python manage.py migrate
+venv/bin/python manage.py collectstatic --noinput
+```
 
 <div markdown="1" style="display: flex; justify-content: center; gap: 15px; flex-wrap: wrap;">
 

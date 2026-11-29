@@ -1,121 +1,77 @@
-## Setup for Windows
+# Setup for Windows
 
-### Windows Installer
+## Windows Installer
 
-For Windows 11, you can also use the [Windows Installer](https://github.com/mihail-pop/media-journal/releases/latest/download/MediaJournalSetup.exe).
+For Windows 11, use the [Windows Installer](https://github.com/mihail-pop/media-journal/releases/latest/download/MediaJournalSetup.exe). Setup installs Python and the app's dependencies. You can choose a port, allow access from other devices on your network and start the app manually, at sign-in or before sign-in. Starting before sign-in or allowing network access may ask for administrator approval.
 
-It installs the latest stable release with its own Python and dependencies, so you don't need to install Python, pip or Git first. Choose an installation folder, an available port and whether the app starts manually, after sign-in or before sign-in. Before-sign-in startup uses a Windows service and may ask for administrator approval.
+Open **Media Journal** from the Start menu or the optional desktop shortcut. This starts the app and opens it in your browser. Add your keys in **Settings → API Keys**.
 
-The optional desktop shortcut starts the app and opens it in your browser. Stop Media Journal and Update Media Journal are also available in the Start menu. Enable access from other devices during Setup if you want to connect over your local network; this may ask for approval to add Windows Firewall rules for Private networks.
+Use **Update Media Journal** in the Start menu to update and **Stop Media Journal** to stop the app. Updates keep your library, and uninstalling lets you choose whether to keep it.
 
-Updating through Setup keeps your library and offers your existing settings. Uninstalling keeps the library unless you choose to remove it.
+## Manual Setup
 
-After installation, open Settings > API Keys to add your keys. The steps below are for manual setup instead.
+1. Install [Python 3.13](https://www.python.org/downloads/windows/) and enable **Add Python to PATH** during setup. Install [Git for Windows](https://git-scm.com/install/windows).
+2. Open PowerShell in the folder where you want to keep the app, then run these commands.
 
-### Manual Setup
-
-1. Download [Python 3.13.0](https://www.python.org/downloads/release/python-3130/).  
-    During installation check the option:
-    *“Add Python to PATH”*.
-
-2. Open a terminal inside the folder where you want the app installed:  
-    Right-click inside your folder → Select **Open in Terminal**.
-
-3. Clone the repository ([download GIT](https://git-scm.com/install/windows)):  
-    ```sh
-    git clone https://github.com/mihail-pop/media-journal
-    ```  
-    Then open a terminal in the newly created folder.
-
-4. Install the dependencies:  
-    ```sh
-    pip install -r requirements.txt
+    ```powershell
+    git clone https://github.com/mihail-pop/media-journal.git
+    cd media-journal
+    python -m venv venv
     ```
 
-5. Create the database:  
-    ```sh
-    python manage.py migrate
+3. Install the dependencies, set up the database and collect static files.
+
+    ```powershell
+    .\venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\venv\Scripts\python.exe manage.py migrate
+    .\venv\Scripts\python.exe manage.py collectstatic --noinput
     ```
 
-6. Generate static files (required after every update):  
-    ```sh
-    python manage.py collectstatic --noinput
+4. Start Media Journal.
+
+    ```powershell
+    .\venv\Scripts\python.exe -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
     ```
 
-7. Start the app:  
-    ```sh
-    python manage.py runserver 0.0.0.0:8000 --noreload
-    ```  
-    Or use this command if you plan to run it on a machine 24/7.  
-    ```sh
-    python -m waitress --listen=0.0.0.0:8000 --threads=8 media_journal.wsgi:application
-    ```
-
-8. Open the app in your browser at: http://localhost:8000
-
-9. Inside the app navigate to **Settings → API Keys**.
-    You will need to add your own API keys. In that section there are instructions on how to obtain them.
-
----
+5. Open [http://localhost:8090](http://localhost:8090) and add your keys in **Settings → API Keys**. To stop the app, press `Ctrl+C` in PowerShell.
 
 ### Access from Other Devices
-To access the app from your phone, tablet or other devices on the same Wi-Fi network, use your computer's IPv4 address instead of `localhost`. 
 
-You can find your IPv4 address by opening a terminal and running `ipconfig`.  
-*(Example: Once you find it, you would type `http://192.168.1.15:8000` into your phone's browser).*
+Run `ipconfig` and find your computer's IPv4 address. On a device on the same network, open an address like `http://192.168.1.15:8090`. If Windows Firewall prompts you, allow access on your private network.
 
----
+### Start Automatically
 
-### Run Automatically on Startup
-For a manual installation, you can make the app start automatically in the background when you log into Windows using a `.bat` file (to run the app) and a `.vbs` file (to hide the terminal window so it isn't in your way). Installer users can choose automatic startup directly in Setup instead.
+For a manual install, save this as `run_journal.bat` in the project folder and choose one of the startup options below.
 
-**1. Create a `.bat` file (e.g., `run_journal.bat`) inside your project folder:**  
 ```bat
-@echo off  
-cd /d "C:\***path to your folder***\media-journal"  
-set PY="C:\***path to your python***\Python\Python313\python.exe"  
-%PY% manage.py migrate  
-%PY% manage.py collectstatic --noinput  
-%PY% manage.py runserver 0.0.0.0:8000 --noreload
+@echo off
+cd /d "%~dp0" || exit /b 1
+".\venv\Scripts\python.exe" -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
 ```
 
-**2. Create a `.vbs` file in your Windows Startup folder:**  
-*(Press `Win + R`, type `shell:startup` and press Enter to open the folder).*
-```vbs
-Set WshShell = CreateObject("WScript.Shell")  
-WshShell.Run """C:\***path to your bat file***\run_journal.bat""", 0  
-Set WshShell = Nothing
+For **startup at sign-in**, press `Win+R`, enter `shell:startup` and put a shortcut to `run_journal.bat` in that folder. In the shortcut's properties, set **Run** to **Minimized**.
+
+For **startup before sign-in**, run these commands in a terminal as administrator. Reopen the terminal after installing NSSM if `nssm` is unavailable.
+
+```powershell
+winget install --id NSSM.NSSM --exact
+nssm install MediaJournal
 ```
 
----
+In the **Application** tab, set **Path** to `cmd.exe` in your Windows `System32` folder, **Startup directory** to your project folder and **Arguments** to `/d /c run_journal.bat`. In the **Log on** tab, choose the Windows account that owns the installation. Click **Install service**, then run `nssm start MediaJournal`.
 
-### Run Automatically on Boot
-If you want the app to start before you log into Windows, you can start it as a service. You can do this by turning the `.bat` file from the previous step into a Windows service using **NSSM**. (The `.vbs` file won't be needed anymore).
+### Updating a Manual Install
 
-1. Open a terminal as Administrator and install NSSM:
-    ```sh
-    winget install nssm
-    ```
+Make a backup in **Settings → Backup**, then stop the app. From the project folder, run the update commands and start the app again.
 
-2. Once installed, open a fresh Administrator terminal and run:
-    ```sh
-    nssm install MediaJournal
-    ```
+If your manual install has no `venv` folder, run `python -m venv venv` first.
 
-3. A graphical window will appear. In the **Application** tab, under **Path**, select the `.bat` file you created earlier.
-
-4. Go to the **Log on** tab, select **This account** and type in your Windows username and password.
-
-5. Click **Install service**. 
-
-6. To start it immediately without restarting your PC, run:
-    ```sh
-    nssm start MediaJournal
-    ```
-
----
-
-If you want to access the app from outside your local Wi-Fi network, check the following guides:
+```powershell
+git pull
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe manage.py migrate
+.\venv\Scripts\python.exe manage.py collectstatic --noinput
+```
 
 <div markdown="1" style="display: flex; justify-content: center; gap: 15px; flex-wrap: wrap;">
 

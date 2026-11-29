@@ -15,7 +15,7 @@ The **Media Journal** shortcut starts the app if necessary and opens it in the
 browser. **Stop Media Journal** stops this installation's server. Closing a
 browser tab does not stop the server. **Update Media Journal** opens Setup again
 to install the latest stable release; starting the app does not check for updates.
-Startup can be manual, after signing in, or when Windows starts before anyone
+Startup can be manual, after signing in or when Windows starts before anyone
 signs in. The two automatic choices are mutually exclusive. Before-sign-in
 startup registers a Windows service running as LocalService and asks for
 administrator approval. Changing or removing that service also requires approval.
@@ -104,7 +104,7 @@ an unfamiliar-app warning; publishing a GitHub artifact does not sign it.
   normal backup of the library and media files.
 
 Before publishing installer changes, check a fresh install, an update, both
-startup modes, a port conflict, and both uninstall choices on a spare Windows
+startup modes, a port conflict and both uninstall choices on a spare Windows
 installation. Include service control from an ordinary signed-in account;
 same-account checks cannot verify LocalService access. Building successfully
 does not replace those installation checks.

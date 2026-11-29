@@ -1,25 +1,15 @@
 # Contributing
 
-If you want to contribute to the code, fix a bug or add a small feature you are more than welcome to do so. If you plan to make a big change or a major new feature please ask me first (like opening an issue) so you don't waste your time in case it's something I wouldn't merge.
+Bug fixes and small features are welcome! If you have a bigger change in mind, please open an issue first so we can talk it through before you put time into it.
 
 ## Branching Strategy
 
-The repository has two main branches:
-
-* **`main`**: The stable release branch. This is what users download when they install the app.
-* **`development`**: The branch where I implement new things and test them before I merge them to the main branch.
-
-> **Note:** All Pull Requests should be made against the **`development`** branch. Once a set of features is stable I will merge them into `main`, draft a new release and make a new Docker image.
+* **`main`** contains stable releases.
+* **`development`** is where changes are tested before release. Open pull requests against this branch.
 
 ## Development Environment (DEBUG Mode)
 
-In `settings.py`, debug mode is configured to read an environment variable:
-```python
-DEBUG = os.environ.get('MJ_DEV') == 'True'
-```
-This is done so that running the app normally on your machine defaults to `DEBUG=False` (production behavior), but when you open and run the app inside Visual Studio Code you automatically get `DEBUG=True` with live reload and detailed error pages.
-
-To configure this in VS Code create a `.vscode/settings.json` file in the root folder of the project and add the `MJ_DEV` variable for your operating system:
+Set `MJ_DEV=True` in the terminal that runs Django to enable debug pages and serve static files from the source folders. In VS Code, add the setting for your OS to `.vscode/settings.json`.
 
 === "Windows"
 
@@ -51,4 +41,4 @@ To configure this in VS Code create a `.vscode/settings.json` file in the root f
     }
     ```
 
-After saving the file any new terminal you open inside VS Code will automatically run with `MJ_DEV=True`.
+Open a new terminal after saving. Run `manage.py runserver` using the Python from your virtual environment.

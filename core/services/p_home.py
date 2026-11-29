@@ -162,6 +162,7 @@ def get_home_upcoming(media_types=None):
 
 _started_tmdb = False
 _started_anilist = False
+_BACKGROUND_BATCH_PAUSE_SECONDS = 60 * 60
 
 
 def _read_background_pause(path):
@@ -196,7 +197,7 @@ def _run_background_update_loop(provider, get_items, update_item, *, skip_item=N
             now = timezone.now()
             resume_at = max(resume_at, _read_background_pause(pause_file))
             if now.timestamp() < resume_at:
-                time.sleep(1800)
+                time.sleep(_BACKGROUND_BATCH_PAUSE_SECONDS)
                 continue
 
             close_old_connections()
@@ -230,10 +231,10 @@ def _run_background_update_loop(provider, get_items, update_item, *, skip_item=N
                 if attempts >= 60:
                     break
             if now.timestamp() >= resume_at:
-                print(f"{provider} check loop finished batch. Pausing for 30 minutes...")
+                print(f"{provider} check loop finished batch. Pausing for 1 hour...")
         except Exception:
             logger.exception("%s background batch failed. Will retry on the next pass.", provider)
-        time.sleep(1800)
+        time.sleep(_BACKGROUND_BATCH_PAUSE_SECONDS)
 
 
 def start_tmdb_background_loop():
