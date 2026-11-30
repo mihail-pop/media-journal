@@ -464,6 +464,8 @@
       <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
       
       
+        
+      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -506,6 +508,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -514,18 +518,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#setup-for-docker" class="md-nav__link">
+  <a href="#updating" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Setup for Docker
+        Updating
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Setup for Docker">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
+</li>
+      
+        <li class="md-nav__item">
   <a href="#remote-access" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -535,8 +538,8 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
+      
+        <li class="md-nav__item">
   <a href="#authentication" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -544,11 +547,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1064,6 +1062,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -1072,18 +1072,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#setup-for-docker" class="md-nav__link">
+  <a href="#updating" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Setup for Docker
+        Updating
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Setup for Docker">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
+</li>
+      
+        <li class="md-nav__item">
   <a href="#remote-access" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1093,8 +1092,8 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
+      
+        <li class="md-nav__item">
   <a href="#authentication" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1102,11 +1101,6 @@
       
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1130,46 +1124,47 @@
   
 
 
-  <h1>Docker</h1>
-
-<h2 id="setup-for-docker">Setup for Docker<a class="headerlink" href="#setup-for-docker" title="Permanent link">#</a></h2>
-<blockquote>
-<p><strong>New to Docker?</strong> If you haven't used Docker before and plan to run the app on your personal PC or laptop, check the other guides to set up the app natively without Docker.</p>
-</blockquote>
+<h1 id="setup-for-docker">Setup for Docker<a class="headerlink" href="#setup-for-docker" title="Permanent link">#</a></h1>
 <ol>
+<li>Install <a href="https://git-scm.com/install">Git</a> and <a href="https://docs.docker.com/compose/install/">Docker with Compose</a>, then start Docker.</li>
 <li>
-<p>Clone the repository:
-    <div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/mihail-pop/media-journal
-</code></pre></div></p>
-</li>
-<li>
-<p>Open the <code>docker-compose.yml</code> file in a text editor, uncomment and update the <code>TZ</code> variable to your timezone.<br />
-<em>(Format is usually <code>Continent/City</code> like <code>Europe/London</code> or <code>America/New_York</code>. You can find a clean list of supported timezones <a href="https://www.php.net/manual/en/timezones.php">here</a>).</em> Otherwise, it will default to UTC.</p>
-</li>
-<li>
-<p>Open a terminal in the project folder and start the app with:<br />
-    <div class="highlight"><pre><span></span><code>docker-compose<span class="w"> </span>up<span class="w"> </span>-d
+<p>Clone the repository and enter the project folder.</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/mihail-pop/media-journal.git
+<span class="nb">cd</span><span class="w"> </span>media-journal
 </code></pre></div>
-    The application will be available at <a href="http://localhost:8090">http://localhost:8090</a>.</p>
 </li>
 <li>
-<p>Inside the app, navigate to <strong>Settings → API Keys</strong>.<br />
-    You will need to add your own API keys. In that section there are instructions on how to obtain them.</p>
+<p>In <code>docker-compose.yml</code>, uncomment <code>TZ</code> and set it to your timezone, for example <code>TZ=Europe/London</code>. If left unset, the app uses UTC.</p>
+</li>
+<li>
+<p>Start Media Journal.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</code></pre></div>
+</li>
+<li>
+<p>Open <a href="http://localhost:8090">http://localhost:8090</a> and add your keys in <strong>Settings → API Keys</strong>.</p>
 </li>
 </ol>
-<hr />
-<h3 id="remote-access">Remote Access<a class="headerlink" href="#remote-access" title="Permanent link">#</a></h3>
-<p>If you plan to use a tool like Cloudflare Tunnels to access the app remotely, you need to whitelist your domain name. </p>
-<p>Open your <code>docker-compose.yml</code> file and uncomment the <code>CSRF_TRUSTED_ORIGINS</code> line. Add your remote URL there:
-<div class="highlight"><pre><span></span><code><span class="nt">environment</span><span class="p">:</span><span class="w">  </span>
+<p>Your database (<code>data/db.sqlite3</code>) and media files (<code>media/</code>) stay in the project folder when you replace the container.</p>
+<p>If port <code>8090</code> is taken, change the first number in <code>8090:8000</code> in <code>docker-compose.yml</code> and use that port in your browser.</p>
+<h2 id="updating">Updating<a class="headerlink" href="#updating" title="Permanent link">#</a></h2>
+<p>Run this from the project folder.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d<span class="w"> </span>--pull<span class="w"> </span>always
+</code></pre></div>
+<h2 id="remote-access">Remote Access<a class="headerlink" href="#remote-access" title="Permanent link">#</a></h2>
+<p>If you plan to use a tool like Cloudflare Tunnels to access the app remotely, you need to whitelist your domain name.</p>
+<p>Open <code>docker-compose.yml</code>, uncomment <code>CSRF_TRUSTED_ORIGINS</code> and add your remote URL.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">environment</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">CSRF_TRUSTED_ORIGINS=https://your-domain.com</span>
 </code></pre></div>
-<em>(Note: If you have multiple domains, you can separate them with a comma).</em></p>
+<p>If you have multiple domains, separate their URLs with commas.</p>
 <hr />
-<h3 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">#</a></h3>
-<p>If you expose the app to the internet it is highly recommended to turn on authentication. You can enable this by uncommenting <code>REQUIRE_LOGIN=True</code> in your <code>docker-compose.yml</code> file.</p>
-<p>To log in you will also need to create an administrator account (superuser).</p>
-<p><a class="md-button" href="../../configuration/authentication/#step-1-create-an-account" style="margin: 0 auto; display: block; width: fit-content;">Read the Authentication Guide</a></p>
+<h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">#</a></h2>
+<p>If you expose the app to the internet, it is highly recommended to turn on authentication. You can enable it by uncommenting <code>REQUIRE_LOGIN=True</code> in <code>docker-compose.yml</code>.</p>
+<p>To log in, you will also need to create an administrator account (superuser).</p>
+<div style="display: flex; justify-content: center; gap: 15px; flex-wrap: wrap;">
+<p><a class="md-button" href="../../configuration/authentication/">Read the Authentication Guide</a></p>
+</div>
 
 
 

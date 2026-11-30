@@ -723,15 +723,15 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#option-1-the-private-way-tailscale" class="md-nav__link">
+  <a href="#option-1-tailscale" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Option 1: The Private Way (Tailscale)
+        Option 1: Tailscale
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Option 1: The Private Way (Tailscale)">
+    <nav class="md-nav" aria-label="Option 1: Tailscale">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -751,10 +751,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#option-2-the-public-way-cloudflare-tunnels" class="md-nav__link">
+  <a href="#option-2-cloudflare-tunnel" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Option 2: The Public Way (Cloudflare Tunnels)
+        Option 2: Cloudflare Tunnel
       
     </span>
   </a>
@@ -1112,15 +1112,15 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#option-1-the-private-way-tailscale" class="md-nav__link">
+  <a href="#option-1-tailscale" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Option 1: The Private Way (Tailscale)
+        Option 1: Tailscale
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Option 1: The Private Way (Tailscale)">
+    <nav class="md-nav" aria-label="Option 1: Tailscale">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -1140,10 +1140,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#option-2-the-public-way-cloudflare-tunnels" class="md-nav__link">
+  <a href="#option-2-cloudflare-tunnel" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Option 2: The Public Way (Cloudflare Tunnels)
+        Option 2: Cloudflare Tunnel
       
     </span>
   </a>
@@ -1189,105 +1189,84 @@
   <h1>Remote Access</h1>
 
 <h2 id="remote-access">Remote Access<a class="headerlink" href="#remote-access" title="Permanent link">#</a></h2>
-<p>To access Media Journal when away from home (for example, from a phone on cellular data) you have two main options.</p>
+<p>Use Tailscale for private access or a Cloudflare Tunnel to reach Media Journal through a public URL.</p>
 <hr />
-<h3 id="option-1-the-private-way-tailscale">Option 1: The Private Way (Tailscale)<a class="headerlink" href="#option-1-the-private-way-tailscale" title="Permanent link">#</a></h3>
-<p>If you only need access for yourself this is the easiest and safest method. </p>
-<p>You can use <strong><a href="https://tailscale.com/">Tailscale</a></strong>, which is free for personal use. You install it on the machine running Media Journal and on your remote devices. It creates a direct, peer-to-peer encrypted tunnel between them. </p>
-<ul>
-<li><strong>Pros:</strong> Free, extremely secure, requires no domain configuration and the app does not need to be exposed to the public internet.  </li>
-<li><strong>Cons:</strong> You must install Tailscale on every device you want to connect from. Also, if you use Private DNS on your Android phone (like AdGuard DNS), you may need to turn it off for the Tailscale address to work.</li>
-</ul>
+<h3 id="option-1-tailscale">Option 1: Tailscale<a class="headerlink" href="#option-1-tailscale" title="Permanent link">#</a></h3>
+<p>Install <a href="https://tailscale.com/">Tailscale</a> on the machine running Media Journal and on each device you want to use. It connects your devices through an encrypted network and is free for personal use. You can use it without buying a domain or exposing the app to the internet.</p>
+<p>If you use Private DNS on Android (such as AdGuard DNS) and the Tailscale address fails to resolve, try turning off Private DNS.</p>
 <h4 id="https-with-tailscale-serve">HTTPS with Tailscale Serve<a class="headerlink" href="#https-with-tailscale-serve" title="Permanent link">#</a></h4>
-<p>A plain <code>http://</code> Tailscale address works for browsing, but home screen installation generally needs HTTPS. You can get a private HTTPS address without buying a domain by using <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a>.</p>
+<p>Use <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a> for a private HTTPS address. This lets you install Media Journal on your phone’s home screen.</p>
 <ol>
-<li>Start Media Journal normally, then open a terminal on the machine running both Media Journal and Tailscale.</li>
-<li>Run:
-    <div class="highlight"><pre><span></span><code>tailscale<span class="w"> </span>serve<span class="w"> </span>--bg<span class="w"> </span>http://127.0.0.1:8000
+<li>Start Media Journal and open a terminal on the machine running it.</li>
+<li>
+<p>Run the command below. Replace <code>8090</code> with your app’s port if it differs. If Tailscale asks you to enable HTTPS, follow the link it provides.</p>
+<div class="highlight"><pre><span></span><code>tailscale<span class="w"> </span>serve<span class="w"> </span>--bg<span class="w"> </span>http://127.0.0.1:8090
 </code></pre></div>
-    For the default Docker setup, use <code>http://127.0.0.1:8090</code> instead, since that is the port exposed on the host. For the Windows installer, use the port selected during Setup. If Tailscale asks you to enable HTTPS, follow the link it provides.</li>
-<li>Copy the HTTPS address shown by the command. It will look like <code>https://your-device.your-tailnet.ts.net/</code>. Add that origin to <code>CSRF_TRUSTED_ORIGINS</code> using the instructions below, then restart Media Journal.</li>
-<li>Open that HTTPS address on your phone while connected to Tailscale. You can then <a href="../../app-guide/how-to-use/#28-add-to-your-home-screen">add Media Journal to your home screen</a>.</li>
+</li>
+<li>
+<p>Copy the HTTPS address printed by Tailscale, such as <code>https://your-device.your-tailnet.ts.net</code>. Add it to <code>CSRF_TRUSTED_ORIGINS</code> using the steps below, then restart Media Journal.</p>
+</li>
+<li>Open the address on your phone while connected to Tailscale. You can then <a href="../../app-guide/how-to-use/#28-add-to-your-home-screen">add Media Journal to your home screen</a>.</li>
 </ol>
-<p>The <code>--bg</code> option keeps Serve configured across reboots. Media Journal and Tailscale still need to be running, and access remains private to your tailnet. To stop serving the HTTPS address, run:</p>
+<p>The <code>--bg</code> option keeps Serve configured across reboots. To turn it off, run this command.</p>
 <div class="highlight"><pre><span></span><code>tailscale<span class="w"> </span>serve<span class="w"> </span>--https<span class="o">=</span><span class="m">443</span><span class="w"> </span>off
 </code></pre></div>
 <hr />
-<h3 id="option-2-the-public-way-cloudflare-tunnels">Option 2: The Public Way (Cloudflare Tunnels)<a class="headerlink" href="#option-2-the-public-way-cloudflare-tunnels" title="Permanent link">#</a></h3>
-<p>To access the app from any web browser without installing a VPN app you must expose it to the internet. The modern standard for this is <strong>Cloudflare Tunnels</strong> using their <strong><a href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/get-started/create-local-tunnel/">Cloudflared</a></strong> application. </p>
-<p>This requires a domain name. You can buy cheap promotional domains for around $1–$2 for the first year from registrars such as <a href="https://porkbun.com/">Porkbun</a>, or look for platforms that give free subdomains. Some free subdomain services can take a long time to register or have limitations with Cloudflare.</p>
-<p>Your domain needs to be configured with Cloudflare. Follow their <a href="https://developers.cloudflare.com/tunnel/get-started/">Tunnel setup guide</a> to connect your public hostname to the local Media Journal server.</p>
-<ul>
-<li><strong>Pros:</strong> The app is accessible instantly from any browser in the world via your custom URL.</li>
-<li><strong>Cons:</strong> Requires technical setup. <strong>You must also enable <a href="../authentication/">Authentication</a> to prevent strangers from modifying your lists and accessing your data.</strong></li>
-</ul>
+<h3 id="option-2-cloudflare-tunnel">Option 2: Cloudflare Tunnel<a class="headerlink" href="#option-2-cloudflare-tunnel" title="Permanent link">#</a></h3>
+<p>A Cloudflare Tunnel connects Media Journal to a public URL that you can open in a browser. You’ll need a domain set up in Cloudflare and <code>cloudflared</code> on the machine running the app. <a href="https://developers.cloudflare.com/tunnel/get-started/">Cloudflare Tunnel setup guide</a></p>
+<p>Registrars such as <a href="https://porkbun.com/products/domains">Porkbun</a> sometimes offer domains for around $1–$2 for the first year. Check whether a free subdomain service works with Cloudflare before using it.</p>
+<p>Before making the app public, enable <a href="../authentication/">authentication</a> and configure your HTTPS address below.</p>
 <hr />
 <h3 id="configuring-the-app-for-a-domain">Configuring the App for a Domain<a class="headerlink" href="#configuring-the-app-for-a-domain" title="Permanent link">#</a></h3>
-<p>When accessing the app through an HTTPS proxy, pages may load while login attempts or actions that save changes fail with a CSRF error. This can happen because Django receives HTTP traffic from the proxy while your browser uses an HTTPS address.</p>
-<p>Set the <code>CSRF_TRUSTED_ORIGINS</code> environment variable to your external origin, such as <code>https://your-domain.com</code> or your Tailscale HTTPS origin. Include the scheme and any non-default port, but leave out the trailing slash and page path. For multiple origins, separate them with commas.</p>
+<p>An HTTPS proxy can cause CSRF errors when you sign in or save changes. Set <code>CSRF_TRUSTED_ORIGINS</code> to the address you open in your browser. Include <code>https://</code> and any non-default port, and omit the trailing slash and page path. Separate multiple origins with commas.</p>
+<p>For a public Docker or manual install, also set <code>SECRET_KEY</code> alongside <code>CSRF_TRUSTED_ORIGINS</code> to a long random value. The Windows installer generates its own key. <a href="https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/#secret-key">Django’s secret key guidance</a></p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Docker</label><label for="__tabbed_1_2">Windows</label><label for="__tabbed_1_3">Mac</label><label for="__tabbed_1_4">Linux</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<p>Open your <code>docker-compose.yml</code> file and uncomment the <code>CSRF_TRUSTED_ORIGINS</code> line under the environment section. Ensure you include the <code>https://</code> prefix.
+<p>In <code>docker-compose.yml</code>, uncomment <code>CSRF_TRUSTED_ORIGINS</code> under <code>environment</code> and enter your HTTPS origin.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">environment</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">CSRF_TRUSTED_ORIGINS=https://your-domain.com</span>
 </code></pre></div>
-<em>(For multiple domains separate them with a comma).</em></p>
-<p>Restart your container to apply the changes:
-<div class="highlight"><pre><span></span><code>docker-compose<span class="w"> </span>down
-docker-compose<span class="w"> </span>up<span class="w"> </span>-d
-</code></pre></div></p>
-</div>
-<div class="tabbed-block">
-<p><strong>If using the Windows Installer:</strong></p>
-<p>Open <code>config.json</code> in your installation folder and set <code>csrf_trusted_origins</code> to your HTTPS origin, such as <code>https://your-domain.com</code>. Keep the other settings in the file. Use Stop Media Journal in the Start menu, then open Media Journal again to apply the change.</p>
-<p><strong>If using the <code>.bat</code> file (Recommended):</strong><br />
-Open your <code>run_journal.bat</code> file in a text editor and add the variable right before the runserver command:
-<div class="highlight"><pre><span></span><code><span class="k">set</span> <span class="nv">CSRF_TRUSTED_ORIGINS</span><span class="p">=</span>https://your-domain.com
-<span class="nv">%PY%</span> manage.py runserver 0.0.0.0:8000 --noreload
-</code></pre></div></p>
-<p><strong>If running manually in PowerShell:</strong>
-<div class="highlight"><pre><span></span><code><span class="nv">$env:CSRF_TRUSTED_ORIGINS</span><span class="p">=</span><span class="s2">&quot;https://your-domain.com&quot;</span>
-<span class="n">python</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">runserver</span> <span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">:</span><span class="n">8000</span> <span class="p">-</span><span class="n">-noreload</span>
-</code></pre></div></p>
-<p><strong>If running manually in CMD:</strong>
-<div class="highlight"><pre><span></span><code>set CSRF_TRUSTED_ORIGINS=https://your-domain.com
-python manage.py runserver 0.0.0.0:8000 --noreload
-</code></pre></div></p>
-</div>
-<div class="tabbed-block">
-<p><strong>If using the Launchd Background Service (Recommended):</strong><br />
-Open your <code>com.mediajournal.plist</code> file in a text editor and add it to your existing <code>EnvironmentVariables</code> dictionary. Keep any keys already there, such as <code>TZ</code> or <code>REQUIRE_LOGIN</code>, rather than adding a second dictionary:
-<div class="highlight"><pre><span></span><code><span class="nt">&lt;key&gt;</span>EnvironmentVariables<span class="nt">&lt;/key&gt;</span>
-<span class="nt">&lt;dict&gt;</span>
-<span class="w">    </span><span class="nt">&lt;key&gt;</span>CSRF_TRUSTED_ORIGINS<span class="nt">&lt;/key&gt;</span>
-<span class="w">    </span><span class="nt">&lt;string&gt;</span>https://your-domain.com<span class="nt">&lt;/string&gt;</span>
-<span class="nt">&lt;/dict&gt;</span>
+<p>Apply the change.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
-Restart the service in the terminal:
-<div class="highlight"><pre><span></span><code>launchctl<span class="w"> </span>unload<span class="w"> </span>~/Library/LaunchAgents/com.mediajournal.plist
-launchctl<span class="w"> </span>load<span class="w"> </span>~/Library/LaunchAgents/com.mediajournal.plist
-</code></pre></div></p>
-<p><strong>If running manually in the terminal:</strong>
+</div>
+<div class="tabbed-block">
+<p><strong>Windows installer</strong></p>
+<p>In your installation folder, set <code>csrf_trusted_origins</code> in <code>config.json</code> to your HTTPS origin. Select <strong>Stop Media Journal</strong> in the Start menu, then open <strong>Media Journal</strong> again.</p>
+<p><strong>Manual setup</strong></p>
+<p>Set this in PowerShell, then start the app from the same window.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$env:CSRF_TRUSTED_ORIGINS</span> <span class="p">=</span> <span class="s2">&quot;https://your-domain.com&quot;</span>
+</code></pre></div>
+<p>For Command Prompt or <code>run_journal.bat</code>, put this before the command that starts the app.</p>
+<div class="highlight"><pre><span></span><code><span class="k">set</span> <span class="s2">&quot;CSRF_TRUSTED_ORIGINS=https://your-domain.com&quot;</span>
+</code></pre></div>
+</div>
+<div class="tabbed-block">
+<p><strong>Automatic startup</strong></p>
+<p>Add this to the existing <code>EnvironmentVariables</code> dictionary in <code>com.mediajournal.plist</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;key&gt;</span>CSRF_TRUSTED_ORIGINS<span class="nt">&lt;/key&gt;</span>
+<span class="nt">&lt;string&gt;</span>https://your-domain.com<span class="nt">&lt;/string&gt;</span>
+</code></pre></div>
+<p>Reload the LaunchAgent using the <a href="../../setup/mac/#start-at-sign-in">sign-in commands</a>. For a LaunchDaemon, edit the project copy of the plist and use the <a href="../../setup/mac/#start-before-sign-in">boot commands</a> to stop and reinstall it.</p>
+<p><strong>Manual setup</strong></p>
+<p>Set this in Terminal, then start the app from the same window.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">CSRF_TRUSTED_ORIGINS</span><span class="o">=</span>https://your-domain.com
-python3<span class="w"> </span>manage.py<span class="w"> </span>runserver<span class="w"> </span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--noreload
-</code></pre></div></p>
+</code></pre></div>
 </div>
 <div class="tabbed-block">
-<p><strong>If using the Systemd Background Service (Recommended):</strong><br />
-Edit your service file (<code>sudo nano /etc/systemd/system/mediajournal.service</code>) and add it under the <code>[Service]</code> section:
-<div class="highlight"><pre><span></span><code><span class="k">[Service]</span>
-<span class="na">Environment</span><span class="o">=</span><span class="s">&quot;CSRF_TRUSTED_ORIGINS=https://your-domain.com&quot;</span>
+<p><strong>Automatic startup</strong></p>
+<p>Add this under <code>[Service]</code> in <code>/etc/systemd/system/mediajournal.service</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="na">Environment</span><span class="o">=</span><span class="s">&quot;CSRF_TRUSTED_ORIGINS=https://your-domain.com&quot;</span>
 </code></pre></div>
-<em>(If you already have <code>REQUIRE_LOGIN=True</code> configured you can separate them with a space: <code>Environment="REQUIRE_LOGIN=True" "CSRF_TRUSTED_ORIGINS=https://your-domain.com"</code>).</em></p>
-<p>Restart the service:
+<p>Reload the configuration and restart the service.</p>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>systemctl<span class="w"> </span>daemon-reload
 sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>mediajournal
-</code></pre></div></p>
-<p><strong>If running manually in the terminal:</strong>
+</code></pre></div>
+<p><strong>Manual setup</strong></p>
+<p>Set this in your terminal, then start the app from the same window.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">CSRF_TRUSTED_ORIGINS</span><span class="o">=</span>https://your-domain.com
-python<span class="w"> </span>manage.py<span class="w"> </span>runserver<span class="w"> </span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--noreload
-</code></pre></div></p>
+</code></pre></div>
 </div>
 </div>
 </div>

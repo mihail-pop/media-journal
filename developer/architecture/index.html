@@ -1301,68 +1301,42 @@
 
 
 <h1 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">#</a></h1>
-<p>This page outlines the technologies used to build Media Journal and how the codebase is structured.</p>
 <h2 id="tech-stack">Tech Stack<a class="headerlink" href="#tech-stack" title="Permanent link">#</a></h2>
-<p>Media Journal is built as a monolithic web application to keep self-hosting simple and reliable.</p>
 <ul>
-<li><strong>Backend:</strong> Django (Python 3.13)</li>
-<li><strong>Database:</strong> SQLite. It only allows one write at a time but because the app is meant for single-user or small family use it's good enough and doesn't require any extra database setup.</li>
-<li><strong>Frontend:</strong> Vanilla JavaScript, HTML and CSS</li>
-<li><strong>Database for the Community Page:</strong> Realtime Database from Firebase</li>
+<li>Django on Python 3.13 for the backend</li>
+<li>SQLite for the local library and settings</li>
+<li>HTML, CSS and vanilla JavaScript for the frontend</li>
+<li>Firebase Realtime Database for Community posts, comments and likes</li>
 </ul>
 <h2 id="minimal-dependencies">Minimal Dependencies<a class="headerlink" href="#minimal-dependencies" title="Permanent link">#</a></h2>
-<p>I intentionally keep the requirements as small as possible. I don't want to use external libraries unless they are truly needed. This is to future-proof the app so it doesn't depend on separate third-party packages that might break or get abandoned over time. </p>
-<p>The main <code>requirements.txt</code> is extremely lightweight:
-<div class="highlight"><pre><span></span><code>Django==5.2.18
-requests==2.32.3
-whitenoise==6.11.0
-waitress==3.0.2
-</code></pre></div></p>
-<p>For development the <code>requirements-dev.txt</code> includes the base requirements plus the documentation tools:
-<div class="highlight"><pre><span></span><code>-r requirements.txt
-mkdocs-material==9.*
-</code></pre></div>
-I use MkDocs for building this documentation and Ruff for general code checking and formatting.</p>
+<p><code>requirements.txt</code> pins the runtime dependencies. <code>requirements-dev.txt</code> includes those dependencies and MkDocs Material for the documentation. Ruff settings are in <code>pyproject.toml</code>.</p>
 <h2 id="production-serving">Production Serving<a class="headerlink" href="#production-serving" title="Permanent link">#</a></h2>
-<p>When users run the app natively (where debug mode is off by default) the app uses a couple of extra tools to run efficiently:</p>
-<ul>
-<li><strong>WhiteNoise:</strong> Used to serve static files (CSS, JS, images) directly through the Python web app so users don't have to set up a reverse proxy like Nginx.</li>
-<li><strong>Waitress:</strong> A production-quality WSGI server used to run the app on Windows, Linux and Mac instead of Django's default development server. Users can choose to use Waitress or the default runserver depending on what they need.</li>
-</ul>
+<p>Waitress serves the app in Docker, in the Windows installer and in the manual setup guides. WhiteNoise serves the static files collected by <code>manage.py collectstatic</code>. Use Django's <code>runserver</code> for local development.</p>
 <h2 id="external-apis">External APIs<a class="headerlink" href="#external-apis" title="Permanent link">#</a></h2>
-<p>I use well-known free APIs that are more likely to last for years to come. The backend makes these requests, parses the JSON data and formats it before saving it locally.</p>
-<ul>
-<li><strong>TMDB:</strong> Movies and TV shows</li>
-<li><strong>AniList:</strong> Anime and Manga</li>
-<li><strong>IGDB:</strong> Games</li>
-<li><strong>OpenLibrary:</strong> Books</li>
-<li><strong>MusicBrainz &amp; YouTube Search:</strong> Music</li>
-</ul>
-<p>TMDB also supplies people, while AniList supplies characters and staff. Person URLs include the provider, such as <code>/person/tmdb/123/</code> or <code>/person/anilist/456/</code>. Custom people use <code>/person/custom/custom_.../</code>, and characters use <code>/character/123/</code>. Old <code>/person/actor/.../</code> and <code>/person/character/.../</code> links still redirect to the current routes.</p>
-<p>Provider requests share error handling for unavailable APIs, rate limits and missing credentials. The interface links these failures to the API status checks or credentials page without making a separate health-check request for every action.</p>
+<p>The provider adapters in <code>core/services/</code> fetch and format metadata before saving it locally. <code>core/services/g_api_errors.py</code> handles shared failure cases such as outages, rate limits and missing credentials. See <a href="../../app-guide/how-it-works/#1-where-the-data-comes-from">Where the data comes from</a> for the providers used by each media type.</p>
+<p>People use provider-specific routes such as <code>/person/tmdb/123/</code> or <code>/person/anilist/456/</code>. Custom people use <code>/person/custom/custom_.../</code> and characters use <code>/character/123/</code>. Legacy actor and character URLs redirect to the current routes.</p>
 <h2 id="details-page-data">Details Page Data<a class="headerlink" href="#details-page-data" title="Permanent link">#</a></h2>
-<p>Overview renders saved item data without provider calls. Extra tabs share an on-demand data bundle. <code>p_details_tabs.js</code> caches these bundles in session storage for up to 20 minutes, with limits of 20 items and roughly 2 MB. AniList character and staff lists request additional pages on scroll. Trailer thumbnails become embedded players only when opened, rather than loading all the iframes at once.</p>
+<p>On saved items, Overview uses local data. <code>p_details_tabs.js</code> fetches a shared bundle for extra tabs and caches it in session storage for up to 20 minutes, with limits of 20 items and about 2 MB. Long AniList character and staff lists load more as you scroll. Trailers embed a player only when opened.</p>
 <h2 id="recorded-activity-and-year-in-review">Recorded Activity and Year in Review<a class="headerlink" href="#recorded-activity-and-year-in-review" title="Permanent link">#</a></h2>
-<p><code>MediaItemActivity</code> stores changes to progress, status and repeats alongside explicit edits. It keeps before/after values, including decreases, so corrections can be handled without treating old totals as new consumption. This history is separate from the editable Activity Date and manual journal logs.</p>
-<p>The music player keeps pending listening sessions in persistent browser storage and sends them when a session starts or closes. Each session has a unique event ID so retries can update listening time without duplicating a play. News uses the same player but does not enter music listening statistics. Year in Review aggregates the saved library and these records without fetching provider metadata.</p>
+<p><code>core/services/g_activity.py</code> records progress changes in the same transaction as the item edit. The music player keeps pending listening sessions in browser storage and sends them when a session starts or closes.</p>
+<p><code>core/services/p_year_review.py</code> combines the library and recorded activity to build each review using local data.</p>
 <h2 id="video-news">Video News<a class="headerlink" href="#video-news" title="Permanent link">#</a></h2>
-<p>The News page reads recent YouTube RSS videos from built-in and user-added channels. Custom sources are stored in <code>NewsChannel</code>, while disabled built-in sources are kept in app settings. The app does not maintain an archive of old news videos.</p>
+<p><code>core/services/p_news.py</code> reads recent videos from YouTube RSS feeds. <code>NewsChannel</code> holds user-added channels and <code>AppSettings</code> tracks disabled built-in channels.</p>
 <h2 id="music-player-and-home-screen-installation">Music Player and Home Screen Installation<a class="headerlink" href="#music-player-and-home-screen-installation" title="Permanent link">#</a></h2>
-<p>The main app still uses normal Django page navigation. The in-page YouTube player reloads between pages, while <code>/music/player/</code> runs it in a separate pop-out window so playback can continue. Player mode, position and pop-out size are saved in browser storage.</p>
-<p>The web app manifest is generated at <code>/manifest.webmanifest</code> with relative app URLs, so each installation can use its own address. Home screen installation does not add offline caching or a service worker; the server must remain reachable.</p>
+<p><code>/music/player/</code> keeps the pop-out player in a separate window during normal page navigation. The player stores its mode, position and pop-out size in browser storage.</p>
+<p><code>/manifest.webmanifest</code> uses relative URLs so it works at each installation's address. The installed web app still needs a connection to Media Journal.</p>
 <h2 id="windows-installer">Windows Installer<a class="headerlink" href="#windows-installer" title="Permanent link">#</a></h2>
-<p>The installer source is in <code>installer/windows/</code>. It downloads the latest stable release and uses private Python environments rather than the user's system Python. Application versions live in <code>releases/</code>, while the database, media and other persistent data stay in <code>library/</code>. The launcher runs Waitress and supports manual startup, startup after sign-in or a Windows service before sign-in.</p>
-<p>The Windows installer GitHub Actions workflow builds <code>MediaJournalSetup.exe</code> and its checksum when a release is published, then attaches them to stable releases. Build instructions and installation details are in <a href="https://github.com/mihail-pop/media-journal/blob/main/installer/windows/BUILDING.md">installer/windows/BUILDING.md</a>.</p>
+<p>The installer source is in <code>installer/windows/</code>. It downloads the latest stable release and runs it with its own Python environment. Release files live in <code>releases/</code> and the user's library lives in <code>library/</code>.</p>
+<p>The GitHub Actions workflow builds <code>MediaJournalSetup.exe</code> and its SHA-256 checksum, then attaches them to published stable releases. <a href="https://github.com/mihail-pop/media-journal/blob/main/installer/windows/BUILDING.md">Installer build guide</a></p>
 <h2 id="csv-transfer">CSV Transfer<a class="headerlink" href="#csv-transfer" title="Permanent link">#</a></h2>
-<p>The transfer views and services handle CSV upload, field and value mapping, provider matching, review and import/export progress. Jobs run in background threads, with staging data in <code>data/transfer/</code> rather than new library models. Imports reuse the normal provider loaders with database writes deferred until an item is ready to save. No additional runtime dependency is needed.</p>
+<p><code>core/views/p_transfer.py</code> handles upload and progress endpoints. <code>core/services/g_transfer.py</code> handles field mapping, provider matching, review and import/export jobs. See <a href="../database/#backups-and-csv-transfer">Backups and CSV Transfer</a> for how staging and library writes are handled.</p>
 <h2 id="file-naming-conventions">File Naming Conventions<a class="headerlink" href="#file-naming-conventions" title="Permanent link">#</a></h2>
-<p>To keep the codebase manageable without creating deeply nested folder structures I use a specific prefix naming convention. Files that belong to the same logical cluster share the same prefix across views, services, templates and static files.</p>
+<p>Routes are defined in <code>media_journal/urls.py</code>. Pages use views in <code>core/views/</code>, templates in <code>core/templates/core/</code> and CSS and JavaScript in <code>core/static/core/</code>. Files for the same feature share a prefix across folders.</p>
 <ul>
-<li><strong><code>g_</code> (General):</strong> Files used across multiple pages (e.g. <code>g_base.html</code>, <code>g_edit_modal.js</code>).</li>
-<li><strong><code>p_</code> (Page):</strong> Files specific to a standalone page (e.g. <code>p_home.html</code>, <code>p_calendar.py</code>, <code>p_settings.css</code>).</li>
-<li><strong><code>m_</code> (Media):</strong> Files for pages or functionalities that are mainly for media items (e.g. <code>m_lists.js</code>, <code>m_games.html</code>).</li>
+<li><strong><code>g_</code></strong> for shared code, such as <code>g_base.html</code> and <code>g_edit_modal.js</code></li>
+<li><strong><code>p_</code></strong> for specific pages, such as <code>p_home.html</code> and <code>p_home.js</code></li>
+<li><strong><code>m_</code></strong> for media item features, such as <code>m_lists.js</code> and <code>m_games.html</code></li>
 </ul>
-<p>Because of this you can use the "Go to File" shortcut in Visual Studio Code (<code>Ctrl + P</code> or <code>Cmd + P</code>), type <code>p_home</code> and instantly see the HTML, CSS, JS and Python view files grouped together in the dropdown.</p>
 
 
 

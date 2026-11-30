@@ -1125,30 +1125,28 @@
 
 
 <h1 id="database-schema">Database Schema<a class="headerlink" href="#database-schema" title="Permanent link">#</a></h1>
-<p>The database is built using Django's ORM (the <code>models.py</code> file that maps Python code into the SQLite database). The goal is to keep a balance between tables and rows. Since the app tracks vastly different types of media I designed the database to minimize complex relational tables.</p>
+<p>Django models are defined in <code>core/models.py</code>. The default SQLite database is <code>data/db.sqlite3</code>.</p>
 <h2 id="the-unified-mediaitem-model">The Unified MediaItem Model<a class="headerlink" href="#the-unified-mediaitem-model" title="Permanent link">#</a></h2>
-<p>Instead of creating separate tables for movies, books and games the app uses one unified table called <code>MediaItem</code>. </p>
-<p>The <code>media_type</code> field dictates what the item is and the app renders it accordingly. To accommodate the different data structures required by different APIs the model heavily relies on <strong>JSONFields</strong>. </p>
-<p>For metadata fetched from the API, like cast, seasons, episodes and relations, we use JSONFields. This avoids needing a dozen extra database tables just to store metadata, and the data is saved how we need to display it. Refreshing an item can update this metadata.</p>
-<p>For local data that can grow to many entries, like game screenshots, music URLs and recorded activity, we use separate tables. This lets us load, update and aggregate individual records without rewriting a large JSON array each time.</p>
+<p>All media types use <code>MediaItem</code>. The <code>media_type</code> field identifies the category and <code>provider_ids</code> stores IDs by provider.</p>
+<p>Provider metadata such as cast, seasons, episodes and relations stays in JSON fields. Data that can grow over time, such as screenshots, videos and activity, uses related tables so each record can be fetched or updated separately.</p>
 <h2 id="key-models-overview">Key Models Overview<a class="headerlink" href="#key-models-overview" title="Permanent link">#</a></h2>
 <ul>
-<li><strong><code>MediaItem</code></strong>: The core table. It stores all basic fields (title, cover, status, score) and uses a <code>provider_ids</code> JSON field to keep track of the item's ID from its respective API.</li>
-<li><strong><code>MediaItemLog</code></strong>: Handles the journal logs system. It links via a Foreign Key to a <code>MediaItem</code> and stores timestamped entries, progress updates and text logs.</li>
-<li><strong><code>MediaItemActivity</code></strong>: Records before/after progress, status and repeat values for explicit edits. It is separate from manual logs and Activity Date; creation, imports, refreshes and restores establish a baseline instead of recording consumption.</li>
-<li><strong><code>Screenshot</code> &amp; <code>MusicVideo</code></strong>: Separate tables linked to a <code>MediaItem</code> via Foreign Keys. They store individual game screenshots and YouTube music URLs so we don't overload the main item's JSON fields.</li>
-<li><strong><code>MusicPlay</code></strong>: Stores listening sessions linked to a music item and YouTube video ID, including listening time and whether the session qualified as a play. Unique event IDs prevent duplicate records when browser data is retried.</li>
-<li><strong><code>FavoritePerson</code></strong>: Stores people and characters from TMDB, AniList or custom entries. The <code>source</code> and <code>person_id</code> fields identify the provider and its ID together, so matching numbers from different APIs do not refer to the same person. The stored <code>type='actor'</code> value and <code>media/favorites/actors/</code> folder are kept for compatibility, while the interface calls them People.</li>
-<li><strong><code>MediaPersonLink</code></strong>: Links a saved person or character to a media item, with an optional role for that specific item.</li>
-<li><strong><code>CalendarEvent</code></strong>: Links to a <code>MediaItem</code> to track release dates through calendar events. It handles both recurring rules and notification triggers.</li>
-<li><strong><code>Collection</code> &amp; <code>CollectionItem</code></strong>: Group media items, saved people and characters in one custom order. Each collection entry points to either a media item or a person, with constraints preventing duplicate or ambiguous entries.</li>
-<li><strong><code>NewsChannel</code></strong>: Stores user-added YouTube channels, their media category and enabled state. Built-in channels remain defined in code.</li>
-<li><strong><code>AppSettings</code></strong>: A single-row table that stores user preferences like themes, scoring modes, Overview and favorite section ordering, per-type live search and card overlays, banner notes, adult content filtering, Activity Date updates and extra search options. It also holds the installation's shared Community identity.</li>
+<li><strong><code>MediaItem</code></strong> stores metadata and personal fields such as status, progress, favorite position, notes and score. Activity Date is stored in <code>date_added</code>.</li>
+<li><strong><code>MediaItemLog</code></strong> stores manual journal entries, with their own dates, scores and optional progress ranges.</li>
+<li><strong><code>MediaItemActivity</code></strong> records before and after values for progress, status and repeats. Starting totals from creations, imports, refreshes and restores serve as the baseline for future activity.</li>
+<li><strong><code>Screenshot</code></strong> and <strong><code>MusicVideo</code></strong> store ordered screenshots and YouTube links for individual items.</li>
+<li><strong><code>MusicPlay</code></strong> stores listening duration and whether a session qualified as a play. Its unique event ID lets retries update the same record.</li>
+<li><strong><code>FavoritePerson</code></strong> stores saved people and characters. <code>source</code> identifies the provider and <code>person_id</code> holds its ID. The stored <code>actor</code> value and <code>media/favorites/actors/</code> path remain for compatibility.</li>
+<li><strong><code>MediaPersonLink</code></strong> assigns a saved person or character to an item with an optional role.</li>
+<li><strong><code>CalendarEvent</code></strong> stores release dates, custom events, recurrence group IDs and notification state.</li>
+<li><strong><code>Collection</code></strong> and <strong><code>CollectionItem</code></strong> group media, people and characters in one order. Each entry points to exactly one item or person. Database constraints prevent duplicates.</li>
+<li><strong><code>NewsChannel</code></strong> stores user-added YouTube channels by media type.</li>
+<li><strong><code>APIKey</code></strong> stores provider credentials. <strong><code>NavItem</code></strong> stores navigation order and visibility.</li>
+<li><strong><code>AppSettings</code></strong> holds preferences and the installation's shared Community identity.</li>
 </ul>
 <h2 id="backups-and-csv-transfer">Backups and CSV Transfer<a class="headerlink" href="#backups-and-csv-transfer" title="Permanent link">#</a></h2>
-<p>Full backups include the core models and their relationship tables, recorded activity and music listening sessions, News channels, optional Django login accounts and groups, and files under <code>media/</code>. Large record sets are written and read incrementally rather than keeping the whole database export in memory. Restoring validates the archive before applying its database changes in a transaction. Scores and timestamps are preserved rather than going through the normal edit-item behavior. Pending music sessions still in browser storage are not part of a backup until sent to the server.</p>
-<p>CSV transfer has separate staging storage at <code>data/transfer/state.sqlite3</code>. Uploaded rows, mappings, match candidates and progress live there until they are imported or cleaned up. This keeps matching separate from the library database and allows a paused job to resume after a server restart. The directory is excluded from Git and Docker builds.</p>
-<p>The importer prepares provider data before opening a short transaction for each new item, its related screenshot or music records and collection memberships. Existing items are kept unchanged. CSV export covers media items and their personal fields; use full backups for the rest of the library.</p>
+<p>Full backups include the library records, settings, login accounts and local media. They include music sessions already sent to the server. Records are streamed, and restore validates the archive before applying database changes in a transaction.</p>
+<p>CSV transfer stages rows, mappings, matches and progress in <code>data/transfer/state.sqlite3</code> so jobs can resume after a restart. The importer prepares provider data before saving each new item and its related records in a short transaction. Existing items are skipped. CSV covers media and their personal fields. Use a full backup for the whole library.</p>
 
 
 

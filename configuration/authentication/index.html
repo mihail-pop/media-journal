@@ -1133,26 +1133,21 @@
   <h1>Authentication</h1>
 
 <h2 id="authentication">Authentication<a class="headerlink" href="#authentication" title="Permanent link">#</a></h2>
-<p>By default Media Journal does not require a login to access. If you are hosting the app on a local network for personal use this is usually fine. </p>
-<p>However, if you plan to expose the app to the internet (using a reverse proxy or Cloudflare Tunnels) it is highly recommended to enable authentication. This will lock down the entire app including your uploaded images and screenshots so only you can access them.</p>
-<p>Setting up authentication is a two-step process: you must create an administrator account and then tell the app to require a login.</p>
-<blockquote>
-<p><strong>Note:</strong> This protects the same shared library. It does not create a separate media collection for each account.</p>
-</blockquote>
+<p>Media Journal opens without a login by default.</p>
+<p>If you expose Media Journal to the internet through a reverse proxy or Cloudflare Tunnel, you should enable authentication. A login will then be required to access the app, including uploaded images and screenshots.</p>
 <hr />
 <h3 id="step-1-create-an-account">Step 1: Create an Account<a class="headerlink" href="#step-1-create-an-account" title="Permanent link">#</a></h3>
-<p>Before you lock the app you need to create a "Superuser" account so you can actually log in.</p>
+<p>Create an administrator account (superuser) before enabling login. Choose a username and password. The email address is optional.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:4"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><input id="__tabbed_1_4" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Docker</label><label for="__tabbed_1_2">Windows</label><label for="__tabbed_1_3">Mac</label><label for="__tabbed_1_4">Linux</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<p>Open a terminal on the machine running your Docker container and run:
-<div class="highlight"><pre><span></span><code>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>-it<span class="w"> </span>media-journal<span class="w"> </span>python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
+<p>From the folder containing <code>docker-compose.yml</code>, run this while the app is running.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>media-journal<span class="w"> </span>python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
 </code></pre></div>
-<em>It will prompt you to create a username, email (optional) and password. Note that as you type your password nothing will show on the screen for security reasons.</em></p>
 </div>
 <div class="tabbed-block">
-<p><strong>If using the Windows Installer:</strong></p>
-<p>Open PowerShell in your installation folder (by default <code>%USERPROFILE%\MediaJournal</code>) and run:
+<p><strong>Windows installer</strong></p>
+<p>Open PowerShell in your installation folder, usually <code>%USERPROFILE%\MediaJournal</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">$journalRoot</span> <span class="p">=</span> <span class="p">(</span><span class="nb">Get-Location</span><span class="p">).</span><span class="n">Path</span>
 <span class="nv">$journalState</span> <span class="p">=</span> <span class="nb">Get-Content</span> <span class="p">.\</span><span class="nb">install-state</span><span class="p">.</span><span class="n">json</span> <span class="n">-Raw</span> <span class="p">|</span> <span class="nb">ConvertFrom-Json</span>
 <span class="nv">$journalRelease</span> <span class="p">=</span> <span class="nb">Join-Path</span> <span class="nv">$journalRoot</span> <span class="p">(</span><span class="s2">&quot;releases\&quot;</span> <span class="p">+</span> <span class="nv">$journalState</span><span class="p">.</span><span class="n">active_release</span><span class="p">)</span>
@@ -1161,97 +1156,73 @@
 <span class="nv">$env:PYTHONPATH</span> <span class="p">=</span> <span class="s2">&quot;$journalRoot\support;$journalRelease\application&quot;</span>
 <span class="p">&amp;</span> <span class="s2">&quot;$journalRelease\env\Scripts\python.exe&quot;</span> <span class="s2">&quot;$journalRelease\application\manage.py&quot;</span> <span class="n">createsuperuser</span>
 </code></pre></div>
-This uses the installed app's private Python and library. Close this PowerShell window when you finish.</p>
-<p><strong>For a manual installation:</strong></p>
-<p>Open a terminal inside your <code>media-journal</code> folder and run:
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
+<p>Close this PowerShell window when you finish.</p>
+<p><strong>Manual setup</strong></p>
+<p>Run this in PowerShell from the project folder.</p>
+<div class="highlight"><pre><span></span><code><span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">createsuperuser</span>
 </code></pre></div>
-<em>It will prompt you to create a username, email (optional) and password. Note that as you type your password nothing will show on the screen for security reasons.</em></p>
 </div>
 <div class="tabbed-block">
-<p>Open your terminal, navigate to your <code>media-journal</code> folder, activate your virtual environment and run the command:
-<div class="highlight"><pre><span></span><code><span class="nb">source</span><span class="w"> </span>venv/bin/activate
-python3<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
+<p>Run this from the project folder.</p>
+<div class="highlight"><pre><span></span><code>venv/bin/python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
 </code></pre></div>
-<em>It will prompt you to create a username, email (optional) and password. Note that as you type your password nothing will show on the screen for security reasons.</em></p>
 </div>
 <div class="tabbed-block">
-<p>Open your terminal, navigate to your <code>media-journal</code> folder, activate your virtual environment and run the command:
-<div class="highlight"><pre><span></span><code><span class="nb">source</span><span class="w"> </span>venv/bin/activate
-python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
+<p>Run this from the project folder.</p>
+<div class="highlight"><pre><span></span><code>venv/bin/python<span class="w"> </span>manage.py<span class="w"> </span>createsuperuser
 </code></pre></div>
-<em>It will prompt you to create a username, email (optional) and password. Note that as you type your password nothing will show on the screen for security reasons.</em></p>
 </div>
 </div>
 </div>
 <hr />
 <h3 id="step-2-enable-the-login-screen">Step 2: Enable the Login Screen<a class="headerlink" href="#step-2-enable-the-login-screen" title="Permanent link">#</a></h3>
-<p>Now that you have an account you need to start the app with the <code>REQUIRE_LOGIN=True</code> environment variable.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="2:4"><input checked="checked" id="__tabbed_2_1" name="__tabbed_2" type="radio" /><input id="__tabbed_2_2" name="__tabbed_2" type="radio" /><input id="__tabbed_2_3" name="__tabbed_2" type="radio" /><input id="__tabbed_2_4" name="__tabbed_2" type="radio" /><div class="tabbed-labels"><label for="__tabbed_2_1">Docker</label><label for="__tabbed_2_2">Windows</label><label for="__tabbed_2_3">Mac</label><label for="__tabbed_2_4">Linux</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<p>Open your <code>docker-compose.yml</code> file and uncomment the <code>REQUIRE_LOGIN</code> line under the environment section:
+<p>In <code>docker-compose.yml</code>, uncomment <code>REQUIRE_LOGIN=True</code> under <code>environment</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="nt">environment</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">REQUIRE_LOGIN=True</span>
 </code></pre></div>
-Then restart your container to apply the changes:
-<div class="highlight"><pre><span></span><code>docker-compose<span class="w"> </span>down
-docker-compose<span class="w"> </span>up<span class="w"> </span>-d
-</code></pre></div></p>
-</div>
-<div class="tabbed-block">
-<p><strong>If using the Windows Installer:</strong></p>
-<p>Open <code>config.json</code> in your installation folder and change <code>require_login</code> to <code>true</code>. Keep the other settings in the file. Use Stop Media Journal in the Start menu, then open Media Journal again to apply the change.</p>
-<p><strong>If using the <code>.bat</code> file (Recommended):</strong><br />
-Open your <code>run_journal.bat</code> file in a text editor and add <code>set REQUIRE_LOGIN=True</code> right before the runserver command:
-<div class="highlight"><pre><span></span><code><span class="k">set</span> <span class="nv">REQUIRE_LOGIN</span><span class="p">=</span>True
-<span class="nv">%PY%</span> manage.py runserver 0.0.0.0:8000 --noreload
-</code></pre></div></p>
-<p><strong>If running manually in PowerShell:</strong>
-<div class="highlight"><pre><span></span><code><span class="nv">$env:REQUIRE_LOGIN</span><span class="p">=</span><span class="s2">&quot;True&quot;</span>
-<span class="n">python</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">runserver</span> <span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">:</span><span class="n">8000</span> <span class="p">-</span><span class="n">-noreload</span>
-</code></pre></div></p>
-<p><strong>If running manually in CMD:</strong>
-<div class="highlight"><pre><span></span><code>set REQUIRE_LOGIN=True
-python manage.py runserver 0.0.0.0:8000 --noreload
-</code></pre></div></p>
-</div>
-<div class="tabbed-block">
-<p><strong>If using the Launchd Background Service (Recommended):</strong><br />
-Open your <code>com.mediajournal.plist</code> file in a text editor and add <code>REQUIRE_LOGIN</code> to the existing <code>EnvironmentVariables</code> dictionary. Keep <code>TZ</code> and any other keys already there; do not add a second dictionary. For example:
-<div class="highlight"><pre><span></span><code><span class="nt">&lt;key&gt;</span>EnvironmentVariables<span class="nt">&lt;/key&gt;</span>
-<span class="nt">&lt;dict&gt;</span>
-<span class="w">    </span><span class="nt">&lt;key&gt;</span>TZ<span class="nt">&lt;/key&gt;</span>
-<span class="w">    </span><span class="nt">&lt;string&gt;</span>Europe/London<span class="nt">&lt;/string&gt;</span>
-<span class="w">    </span><span class="nt">&lt;key&gt;</span>REQUIRE_LOGIN<span class="nt">&lt;/key&gt;</span>
-<span class="w">    </span><span class="nt">&lt;string&gt;</span>True<span class="nt">&lt;/string&gt;</span>
-<span class="nt">&lt;/dict&gt;</span>
+<p>Apply the change.</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
-<em>(Replace <code>Europe/London</code> with your local timezone.)</em>
-Then restart the service in the terminal:
-<div class="highlight"><pre><span></span><code>launchctl<span class="w"> </span>unload<span class="w"> </span>~/Library/LaunchAgents/com.mediajournal.plist
-launchctl<span class="w"> </span>load<span class="w"> </span>~/Library/LaunchAgents/com.mediajournal.plist
-</code></pre></div></p>
-<p><strong>If running manually in the terminal:</strong>
+</div>
+<div class="tabbed-block">
+<p><strong>Windows installer</strong></p>
+<p>In your installation folder, set <code>require_login</code> to <code>true</code> in <code>config.json</code>. Select <strong>Stop Media Journal</strong> in the Start menu, then open <strong>Media Journal</strong> again.</p>
+<p><strong>Manual setup</strong></p>
+<p>Set this in PowerShell, then start the app from the same window.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">$env:REQUIRE_LOGIN</span> <span class="p">=</span> <span class="s2">&quot;True&quot;</span>
+</code></pre></div>
+<p>For Command Prompt or <code>run_journal.bat</code>, put this before the command that starts the app.</p>
+<div class="highlight"><pre><span></span><code><span class="k">set</span> <span class="s2">&quot;REQUIRE_LOGIN=True&quot;</span>
+</code></pre></div>
+</div>
+<div class="tabbed-block">
+<p><strong>Automatic startup</strong></p>
+<p>Add this to the existing <code>EnvironmentVariables</code> dictionary in <code>com.mediajournal.plist</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">&lt;key&gt;</span>REQUIRE_LOGIN<span class="nt">&lt;/key&gt;</span>
+<span class="nt">&lt;string&gt;</span>True<span class="nt">&lt;/string&gt;</span>
+</code></pre></div>
+<p>Reload the LaunchAgent using the <a href="../../setup/mac/#start-at-sign-in">sign-in commands</a>. For a LaunchDaemon, edit the project copy of the plist and use the <a href="../../setup/mac/#start-before-sign-in">boot commands</a> to stop and reinstall it.</p>
+<p><strong>Manual setup</strong></p>
+<p>Set this in Terminal, then start the app from the same window.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">REQUIRE_LOGIN</span><span class="o">=</span>True
-python3<span class="w"> </span>manage.py<span class="w"> </span>runserver<span class="w"> </span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--noreload
-</code></pre></div></p>
+</code></pre></div>
 </div>
 <div class="tabbed-block">
-<p><strong>If using the Systemd Background Service (Recommended):</strong><br />
-Edit your service file (<code>sudo nano /etc/systemd/system/mediajournal.service</code>) and add <code>Environment="REQUIRE_LOGIN=True"</code> under the <code>[Service]</code> section:
-<div class="highlight"><pre><span></span><code><span class="k">[Service]</span>
-<span class="na">Environment</span><span class="o">=</span><span class="s">&quot;REQUIRE_LOGIN=True&quot;</span>
-<span class="na">User</span><span class="o">=</span><span class="s">YOUR_LINUX_USERNAME</span>
+<p><strong>Automatic startup</strong></p>
+<p>Add this under <code>[Service]</code> in <code>/etc/systemd/system/mediajournal.service</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="na">Environment</span><span class="o">=</span><span class="s">&quot;REQUIRE_LOGIN=True&quot;</span>
 </code></pre></div>
-Then restart the service:
+<p>Reload the configuration and restart the service.</p>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>systemctl<span class="w"> </span>daemon-reload
 sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>mediajournal
-</code></pre></div></p>
-<p><strong>If running manually in the terminal:</strong>
+</code></pre></div>
+<p><strong>Manual setup</strong></p>
+<p>Set this in your terminal, then start the app from the same window.</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">REQUIRE_LOGIN</span><span class="o">=</span>True
-python<span class="w"> </span>manage.py<span class="w"> </span>runserver<span class="w"> </span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--noreload
-</code></pre></div></p>
+</code></pre></div>
 </div>
 </div>
 </div>

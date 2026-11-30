@@ -1101,22 +1101,14 @@
 
 
 <h1 id="contributing">Contributing<a class="headerlink" href="#contributing" title="Permanent link">#</a></h1>
-<p>If you want to contribute to the code, fix a bug or add a small feature you are more than welcome to do so. If you plan to make a big change or a major new feature please ask me first (like opening an issue) so you don't waste your time in case it's something I wouldn't merge.</p>
+<p>Bug fixes and small features are welcome! If you have a bigger change in mind, please open an issue first so we can talk it through before you put time into it.</p>
 <h2 id="branching-strategy">Branching Strategy<a class="headerlink" href="#branching-strategy" title="Permanent link">#</a></h2>
-<p>The repository has two main branches:</p>
 <ul>
-<li><strong><code>main</code></strong>: The stable release branch. This is what users download when they install the app.</li>
-<li><strong><code>development</code></strong>: The branch where I implement new things and test them before I merge them to the main branch.</li>
+<li><strong><code>main</code></strong> contains stable releases.</li>
+<li><strong><code>development</code></strong> is where changes are tested before release. Open pull requests against this branch.</li>
 </ul>
-<blockquote>
-<p><strong>Note:</strong> All Pull Requests should be made against the <strong><code>development</code></strong> branch. Once a set of features is stable I will merge them into <code>main</code>, draft a new release and make a new Docker image.</p>
-</blockquote>
 <h2 id="development-environment-debug-mode">Development Environment (DEBUG Mode)<a class="headerlink" href="#development-environment-debug-mode" title="Permanent link">#</a></h2>
-<p>In <code>settings.py</code>, debug mode is configured to read an environment variable:
-<div class="highlight"><pre><span></span><code><span class="n">DEBUG</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">&#39;MJ_DEV&#39;</span><span class="p">)</span> <span class="o">==</span> <span class="s1">&#39;True&#39;</span>
-</code></pre></div>
-This is done so that running the app normally on your machine defaults to <code>DEBUG=False</code> (production behavior), but when you open and run the app inside Visual Studio Code you automatically get <code>DEBUG=True</code> with live reload and detailed error pages.</p>
-<p>To configure this in VS Code create a <code>.vscode/settings.json</code> file in the root folder of the project and add the <code>MJ_DEV</code> variable for your operating system:</p>
+<p>Set <code>MJ_DEV=True</code> in the terminal that runs Django to enable debug pages and serve static files from the source folders. In VS Code, add the setting for your OS to <code>.vscode/settings.json</code>.</p>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Windows</label><label for="__tabbed_1_2">Mac</label><label for="__tabbed_1_3">Linux</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
@@ -1145,7 +1137,7 @@ This is done so that running the app normally on your machine defaults to <code>
 </div>
 </div>
 </div>
-<p>After saving the file any new terminal you open inside VS Code will automatically run with <code>MJ_DEV=True</code>.</p>
+<p>Open a new terminal after saving. Run <code>manage.py runserver</code> using the Python from your virtual environment.</p>
 
 
 

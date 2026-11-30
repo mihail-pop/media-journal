@@ -492,6 +492,8 @@
       <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
       
       
+        
+      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -534,6 +536,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -542,18 +546,6 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#setup-for-windows" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Setup for Windows
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Setup for Windows">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
   <a href="#windows-installer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -563,8 +555,8 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
+      
+        <li class="md-nav__item">
   <a href="#manual-setup" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -573,7 +565,8 @@
     </span>
   </a>
   
-</li>
+    <nav class="md-nav" aria-label="Manual Setup">
+      <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#access-from-other-devices" class="md-nav__link">
@@ -587,10 +580,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#run-automatically-on-startup" class="md-nav__link">
+  <a href="#start-automatically" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Run Automatically on Startup
+        Start Automatically
       
     </span>
   </a>
@@ -598,10 +591,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#run-automatically-on-boot" class="md-nav__link">
+  <a href="#updating-a-manual-install" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Run Automatically on Boot
+        Updating a Manual Install
       
     </span>
   </a>
@@ -1097,6 +1090,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -1105,18 +1100,6 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#setup-for-windows" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Setup for Windows
-      
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Setup for Windows">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
   <a href="#windows-installer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1126,8 +1109,8 @@
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
+      
+        <li class="md-nav__item">
   <a href="#manual-setup" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1136,7 +1119,8 @@
     </span>
   </a>
   
-</li>
+    <nav class="md-nav" aria-label="Manual Setup">
+      <ul class="md-nav__list">
         
           <li class="md-nav__item">
   <a href="#access-from-other-devices" class="md-nav__link">
@@ -1150,10 +1134,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#run-automatically-on-startup" class="md-nav__link">
+  <a href="#start-automatically" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Run Automatically on Startup
+        Start Automatically
       
     </span>
   </a>
@@ -1161,10 +1145,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#run-automatically-on-boot" class="md-nav__link">
+  <a href="#updating-a-manual-install" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Run Automatically on Boot
+        Updating a Manual Install
       
     </span>
   </a>
@@ -1196,116 +1180,59 @@
   
 
 
-  <h1>Windows</h1>
-
-<h2 id="setup-for-windows">Setup for Windows<a class="headerlink" href="#setup-for-windows" title="Permanent link">#</a></h2>
-<h3 id="windows-installer">Windows Installer<a class="headerlink" href="#windows-installer" title="Permanent link">#</a></h3>
-<p>For Windows 11, you can also use the <a href="https://github.com/mihail-pop/media-journal/releases/latest/download/MediaJournalSetup.exe">Windows Installer</a>.</p>
-<p>It installs the latest stable release with its own Python and dependencies, so you don't need to install Python, pip or Git first. Choose an installation folder, an available port and whether the app starts manually, after sign-in or before sign-in. Before-sign-in startup uses a Windows service and may ask for administrator approval.</p>
-<p>The optional desktop shortcut starts the app and opens it in your browser. Stop Media Journal and Update Media Journal are also available in the Start menu. Enable access from other devices during Setup if you want to connect over your local network; this may ask for approval to add Windows Firewall rules for Private networks.</p>
-<p>Updating through Setup keeps your library and offers your existing settings. Uninstalling keeps the library unless you choose to remove it.</p>
-<p>After installation, open Settings &gt; API Keys to add your keys. The steps below are for manual setup instead.</p>
-<h3 id="manual-setup">Manual Setup<a class="headerlink" href="#manual-setup" title="Permanent link">#</a></h3>
+<h1 id="setup-for-windows">Setup for Windows<a class="headerlink" href="#setup-for-windows" title="Permanent link">#</a></h1>
+<h2 id="windows-installer">Windows Installer<a class="headerlink" href="#windows-installer" title="Permanent link">#</a></h2>
+<p>For Windows 11, use the <a href="https://github.com/mihail-pop/media-journal/releases/latest/download/MediaJournalSetup.exe">Windows Installer</a>. Setup installs Python and the app's dependencies. You can choose a port, allow access from other devices on your network and start the app manually, at sign-in or before sign-in. Starting before sign-in or allowing network access may ask for administrator approval.</p>
+<p>Open <strong>Media Journal</strong> from the Start menu or the optional desktop shortcut. This starts the app and opens it in your browser. Add your keys in <strong>Settings → API Keys</strong>.</p>
+<p>Use <strong>Update Media Journal</strong> in the Start menu to update and <strong>Stop Media Journal</strong> to stop the app. Updates keep your library, and uninstalling lets you choose whether to keep it.</p>
+<h2 id="manual-setup">Manual Setup<a class="headerlink" href="#manual-setup" title="Permanent link">#</a></h2>
 <ol>
+<li>Install <a href="https://www.python.org/downloads/windows/">Python 3.13</a> and enable <strong>Add Python to PATH</strong> during setup. Install <a href="https://git-scm.com/install/windows">Git for Windows</a>.</li>
 <li>
-<p>Download <a href="https://www.python.org/downloads/release/python-3130/">Python 3.13.0</a>.<br />
-    During installation check the option:
-    <em>“Add Python to PATH”</em>.</p>
-</li>
-<li>
-<p>Open a terminal inside the folder where you want the app installed:<br />
-    Right-click inside your folder → Select <strong>Open in Terminal</strong>.</p>
-</li>
-<li>
-<p>Clone the repository (<a href="https://git-scm.com/install/windows">download GIT</a>):<br />
-    <div class="highlight"><pre><span></span><code>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/mihail-pop/media-journal
+<p>Open PowerShell in the folder where you want to keep the app, then run these commands.</p>
+<div class="highlight"><pre><span></span><code><span class="n">git</span> <span class="n">clone</span> <span class="n">https</span><span class="p">://</span><span class="n">github</span><span class="p">.</span><span class="n">com</span><span class="p">/</span><span class="n">mihail-pop</span><span class="p">/</span><span class="n">media-journal</span><span class="p">.</span><span class="n">git</span>
+<span class="nb">cd </span><span class="n">media-journal</span>
+<span class="n">python</span> <span class="n">-m</span> <span class="n">venv</span> <span class="n">venv</span>
 </code></pre></div>
-    Then open a terminal in the newly created folder.</p>
 </li>
 <li>
-<p>Install the dependencies:<br />
-    <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements.txt
-</code></pre></div></p>
-</li>
-<li>
-<p>Create the database:<br />
-    <div class="highlight"><pre><span></span><code>python<span class="w"> </span>manage.py<span class="w"> </span>migrate
-</code></pre></div></p>
-</li>
-<li>
-<p>Generate static files (required after every update):<br />
-    <div class="highlight"><pre><span></span><code>python<span class="w"> </span>manage.py<span class="w"> </span>collectstatic<span class="w"> </span>--noinput
-</code></pre></div></p>
-</li>
-<li>
-<p>Start the app:<br />
-    <div class="highlight"><pre><span></span><code>python<span class="w"> </span>manage.py<span class="w"> </span>runserver<span class="w"> </span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--noreload
+<p>Install the dependencies, set up the database and collect static files.</p>
+<div class="highlight"><pre><span></span><code><span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">-m</span> <span class="n">pip</span> <span class="n">install</span> <span class="n">-r</span> <span class="n">requirements</span><span class="p">.</span><span class="n">txt</span>
+<span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">migrate</span>
+<span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">collectstatic</span> <span class="p">-</span><span class="n">-noinput</span>
 </code></pre></div>
-    Or use this command if you plan to run it on a machine 24/7.<br />
-    <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>waitress<span class="w"> </span>--listen<span class="o">=</span><span class="m">0</span>.0.0.0:8000<span class="w"> </span>--threads<span class="o">=</span><span class="m">8</span><span class="w"> </span>media_journal.wsgi:application
-</code></pre></div></p>
 </li>
 <li>
-<p>Open the app in your browser at: http://localhost:8000</p>
+<p>Start Media Journal.</p>
+<div class="highlight"><pre><span></span><code><span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">-m</span> <span class="n">waitress</span> <span class="p">-</span><span class="n">-listen</span><span class="p">=</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">.</span><span class="n">0</span><span class="p">:</span><span class="n">8090</span> <span class="p">-</span><span class="n">-threads</span><span class="p">=</span><span class="n">8</span> <span class="n">media_journal</span><span class="p">.</span><span class="n">wsgi</span><span class="p">:</span><span class="n">application</span>
+</code></pre></div>
 </li>
 <li>
-<p>Inside the app navigate to <strong>Settings → API Keys</strong>.
-    You will need to add your own API keys. In that section there are instructions on how to obtain them.</p>
+<p>Open <a href="http://localhost:8090">http://localhost:8090</a> and add your keys in <strong>Settings → API Keys</strong>. To stop the app, press <code>Ctrl+C</code> in PowerShell.</p>
 </li>
 </ol>
-<hr />
 <h3 id="access-from-other-devices">Access from Other Devices<a class="headerlink" href="#access-from-other-devices" title="Permanent link">#</a></h3>
-<p>To access the app from your phone, tablet or other devices on the same Wi-Fi network, use your computer's IPv4 address instead of <code>localhost</code>. </p>
-<p>You can find your IPv4 address by opening a terminal and running <code>ipconfig</code>.<br />
-<em>(Example: Once you find it, you would type <code>http://192.168.1.15:8000</code> into your phone's browser).</em></p>
-<hr />
-<h3 id="run-automatically-on-startup">Run Automatically on Startup<a class="headerlink" href="#run-automatically-on-startup" title="Permanent link">#</a></h3>
-<p>For a manual installation, you can make the app start automatically in the background when you log into Windows using a <code>.bat</code> file (to run the app) and a <code>.vbs</code> file (to hide the terminal window so it isn't in your way). Installer users can choose automatic startup directly in Setup instead.</p>
-<p><strong>1. Create a <code>.bat</code> file (e.g., <code>run_journal.bat</code>) inside your project folder:</strong><br />
-<div class="highlight"><pre><span></span><code><span class="p">@</span><span class="k">echo</span> off  
-<span class="k">cd</span> /d <span class="s2">&quot;C:\***path to your folder***\media-journal&quot;</span>  
-<span class="k">set</span> <span class="nv">PY</span><span class="p">=</span><span class="s2">&quot;C:\***path to your python***\Python\Python313\python.exe&quot;</span>  
-<span class="nv">%PY%</span> manage.py migrate  
-<span class="nv">%PY%</span> manage.py collectstatic --noinput  
-<span class="nv">%PY%</span> manage.py runserver 0.0.0.0:8000 --noreload
-</code></pre></div></p>
-<p><strong>2. Create a <code>.vbs</code> file in your Windows Startup folder:</strong><br />
-<em>(Press <code>Win + R</code>, type <code>shell:startup</code> and press Enter to open the folder).</em>
-<div class="highlight"><pre><span></span><code>Set WshShell = CreateObject(&quot;WScript.Shell&quot;)  
-WshShell.Run &quot;&quot;&quot;C:\***path to your bat file***\run_journal.bat&quot;&quot;&quot;, 0  
-Set WshShell = Nothing
-</code></pre></div></p>
-<hr />
-<h3 id="run-automatically-on-boot">Run Automatically on Boot<a class="headerlink" href="#run-automatically-on-boot" title="Permanent link">#</a></h3>
-<p>If you want the app to start before you log into Windows, you can start it as a service. You can do this by turning the <code>.bat</code> file from the previous step into a Windows service using <strong>NSSM</strong>. (The <code>.vbs</code> file won't be needed anymore).</p>
-<ol>
-<li>
-<p>Open a terminal as Administrator and install NSSM:
-    <div class="highlight"><pre><span></span><code>winget<span class="w"> </span>install<span class="w"> </span>nssm
-</code></pre></div></p>
-</li>
-<li>
-<p>Once installed, open a fresh Administrator terminal and run:
-    <div class="highlight"><pre><span></span><code>nssm<span class="w"> </span>install<span class="w"> </span>MediaJournal
-</code></pre></div></p>
-</li>
-<li>
-<p>A graphical window will appear. In the <strong>Application</strong> tab, under <strong>Path</strong>, select the <code>.bat</code> file you created earlier.</p>
-</li>
-<li>
-<p>Go to the <strong>Log on</strong> tab, select <strong>This account</strong> and type in your Windows username and password.</p>
-</li>
-<li>
-<p>Click <strong>Install service</strong>. </p>
-</li>
-<li>
-<p>To start it immediately without restarting your PC, run:
-    <div class="highlight"><pre><span></span><code>nssm<span class="w"> </span>start<span class="w"> </span>MediaJournal
-</code></pre></div></p>
-</li>
-</ol>
-<hr />
-<p>If you want to access the app from outside your local Wi-Fi network, check the following guides:</p>
+<p>Run <code>ipconfig</code> and find your computer's IPv4 address. On a device on the same network, open an address like <code>http://192.168.1.15:8090</code>. If Windows Firewall prompts you, allow access on your private network.</p>
+<h3 id="start-automatically">Start Automatically<a class="headerlink" href="#start-automatically" title="Permanent link">#</a></h3>
+<p>For a manual install, save this as <code>run_journal.bat</code> in the project folder and choose one of the startup options below.</p>
+<div class="highlight"><pre><span></span><code><span class="p">@</span><span class="k">echo</span> off
+<span class="k">cd</span> /d <span class="s2">&quot;</span><span class="nv">%~dp0</span><span class="s2">&quot;</span> <span class="p">||</span> <span class="k">exit</span> /b 1
+<span class="s2">&quot;.\venv\Scripts\python.exe&quot;</span> -m waitress --listen=0.0.0.0:8090 --threads=8 media_journal.wsgi:application
+</code></pre></div>
+<p>For <strong>startup at sign-in</strong>, press <code>Win+R</code>, enter <code>shell:startup</code> and put a shortcut to <code>run_journal.bat</code> in that folder. In the shortcut's properties, set <strong>Run</strong> to <strong>Minimized</strong>.</p>
+<p>For <strong>startup before sign-in</strong>, run these commands in a terminal as administrator. Reopen the terminal after installing NSSM if <code>nssm</code> is unavailable.</p>
+<div class="highlight"><pre><span></span><code><span class="n">winget</span> <span class="n">install</span> <span class="p">-</span><span class="n">-id</span> <span class="n">NSSM</span><span class="p">.</span><span class="n">NSSM</span> <span class="p">-</span><span class="o">-exact</span>
+<span class="n">nssm</span> <span class="n">install</span> <span class="n">MediaJournal</span>
+</code></pre></div>
+<p>In the <strong>Application</strong> tab, set <strong>Path</strong> to <code>cmd.exe</code> in your Windows <code>System32</code> folder, <strong>Startup directory</strong> to your project folder and <strong>Arguments</strong> to <code>/d /c run_journal.bat</code>. In the <strong>Log on</strong> tab, choose the Windows account that owns the installation. Click <strong>Install service</strong>, then run <code>nssm start MediaJournal</code>.</p>
+<h3 id="updating-a-manual-install">Updating a Manual Install<a class="headerlink" href="#updating-a-manual-install" title="Permanent link">#</a></h3>
+<p>Make a backup in <strong>Settings → Backup</strong>, then stop the app. From the project folder, run the update commands and start the app again.</p>
+<p>If your manual install has no <code>venv</code> folder, run <code>python -m venv venv</code> first.</p>
+<div class="highlight"><pre><span></span><code><span class="n">git</span> <span class="n">pull</span>
+<span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">-m</span> <span class="n">pip</span> <span class="n">install</span> <span class="n">-r</span> <span class="n">requirements</span><span class="p">.</span><span class="n">txt</span>
+<span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">migrate</span>
+<span class="p">.\</span><span class="n">venv</span><span class="p">\</span><span class="n">Scripts</span><span class="p">\</span><span class="n">python</span><span class="p">.</span><span class="n">exe</span> <span class="n">manage</span><span class="p">.</span><span class="n">py</span> <span class="n">collectstatic</span> <span class="p">-</span><span class="n">-noinput</span>
+</code></pre></div>
 <div style="display: flex; justify-content: center; gap: 15px; flex-wrap: wrap;">
 <p><a class="md-button" href="../../configuration/remote-access/">Read the Remote Access Guide</a>
 <a class="md-button" href="../../configuration/authentication/">Read the Authentication Guide</a></p>
