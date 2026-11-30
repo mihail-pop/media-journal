@@ -45,4 +45,4 @@ def nav_items(request):
 
 
 def version_context(request):
-    return {"version": "v1.33.0"}  # Update this with each release
+    return {"version": "v1.34.0"}  # Update this with each release
